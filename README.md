@@ -182,6 +182,77 @@ convenience only; `gl` on the command line always wants the type spelled out.
 
 ---
 
+## Attaching logs to Jira
+
+`glj` uploads a log run to a Jira ticket. Log folders are tarred and gzipped
+first — journald text compresses about 30x, which is usually the difference
+between "too big for Jira" and "fine".
+
+### One-time setup
+
+You need a Jira API token. Create one at
+[id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens),
+then:
+
+```bash
+glj --setup
+```
+
+It asks for your Jira site, your Jira email, and the token. The token is not
+shown as you type and is written to `~/.gl_jira_token`, readable only by you.
+It is never passed on a command line, where anyone running `ps` could see it.
+Setup finishes by connecting to Jira so you find out immediately if something
+is wrong.
+
+`jq` is required. `brew install jq` on Mac, `winget install jqlang.jq` on Windows.
+
+### Using it
+
+```bash
+glj PROD-1234                 # attach the most recent run
+glj PROD-1234 LOGS_11_26_26/cherry/11-26-26T10-15-00
+```
+
+The ticket can be a key or anything you copy out of the browser — these all work:
+
+```
+PROD-1234
+prod-1234
+https://your-site.atlassian.net/browse/PROD-1234
+https://your-site.atlassian.net/browse/PROD-1234?atlOrigin=eyJpIjoi...
+https://your-site.atlassian.net/jira/software/projects/PROD/boards/1?selectedIssue=PROD-1234
+```
+
+Before uploading, it shows the ticket's title so you can see you've got the
+right one, and waits for you to confirm:
+
+```
+  Ticket:  PROD-1234  Cherry throws XY gantry timeout
+  File:    cherry_11-26-26T10-15-00_gantry.tar.gz  (100.5 KB)
+  To:      https://your-site.atlassian.net/browse/PROD-1234
+
+  Attach it? [y/N]
+```
+
+Add `--yes` to skip the prompt, or `--dry-run` to pack and size-check without
+uploading anything.
+
+`glm` also offers this at the end of a fetch, but only once `glj --setup` has
+been run — if you don't use Jira you'll never see the prompt.
+
+### If it won't upload
+
+The size cap is read from your Jira instance rather than guessed, and checked
+before anything is sent:
+
+```
+  Too big: 340.2 MB, and your-site.atlassian.net allows 100.0 MB.
+  Fetch a narrower time range and try again.
+```
+
+A full-day pull from a busy instrument can exceed the cap even compressed.
+Re-fetch the window you actually need.
+
 ## Where logs go
 
 Everything lands in your home directory, grouped by day, then device, then run:
