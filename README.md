@@ -42,8 +42,11 @@ either way. Steps 2 and 3 are identical on both; only step 1 differs.
 **macOS** — needs [Homebrew](https://brew.sh):
 
 ```bash
-brew install fzf
+brew install fzf jq
 ```
+
+`fzf` powers the `glm` menu; `jq` is used by `glj` to talk to Jira. Neither is
+needed for plain `gl`.
 
 **Windows** — needs [Git for Windows](https://git-scm.com/download/win), which
 provides both Git Bash and `ssh`. Install it first, then open **Git Bash** (not
@@ -51,10 +54,11 @@ PowerShell, not CMD) and run everything below in that window:
 
 ```bash
 winget install fzf
+winget install jqlang.jq
 ```
 
-If `winget` isn't available, `scoop install fzf` or `choco install fzf` work
-too. Close and reopen Git Bash afterwards so `fzf` lands on your `PATH`.
+If `winget` isn't available, `scoop install fzf jq` or `choco install fzf jq`
+work too. Close and reopen Git Bash afterwards so both land on your `PATH`.
 
 ### 2. Clone and run the installer
 
@@ -70,7 +74,7 @@ It asks one question — your account name on the lab devices, i.e. the
 - detects whether you're on macOS or Windows and adapts
 - copies the scripts to your home directory (backing up anything already there)
 - sets `SSH_USER` so you don't have to type `yourname@` every time
-- adds `gl` and `glm` to your `~/.zshrc` (macOS) or `~/.bashrc` (Windows)
+- adds `gl`, `glm` and `glj` to your `~/.zshrc` (macOS) or `~/.bashrc` (Windows)
 - tests each device and tells you which ones still need your SSH key
 
 ### 3. Reload your shell
