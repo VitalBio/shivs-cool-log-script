@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.4.0
+# VERSION: 1.5.0
 # Menu front-end for shivs_cool_log_script.sh -- run it as `glm`.
 # Every screen just builds a normal command line and prints it before running,
 # so anyone who uses this a few times can graduate to typing `gl` directly.
@@ -8,6 +8,7 @@ shopt -s nullglob
 
 LOG_ROOT="$HOME"
 SCRIPT="$LOG_ROOT/shivs_cool_log_script.sh"
+JIRA="$LOG_ROOT/shivs_jira_upload.sh"
 ARCHIVE_DIR="OLD_LOGS"
 
 # ---------------------------------------------------------------------------
@@ -266,4 +267,26 @@ fi
 echo
 echo "  \$ $PRETTY"
 echo
-exec "${CMD[@]}"
+
+# Run the fetch in-process rather than exec'ing it, so there is still a shell
+# here afterwards to offer the Jira step. GL_RUN_DIR_FILE tells us where the
+# logs landed without parsing the fetch script's output.
+RUN_DIR_FILE="$(mktemp "${TMPDIR:-/tmp}/glm.XXXXXX")"
+trap 'rm -f "$RUN_DIR_FILE"' EXIT
+GL_RUN_DIR_FILE="$RUN_DIR_FILE" "${CMD[@]}"
+
+RUN_DIR=""
+[[ -s "$RUN_DIR_FILE" ]] && RUN_DIR="$(cat "$RUN_DIR_FILE")"
+
+# Only ask about Jira if glj is installed and set up -- people who don't use it
+# never see this prompt.
+if [[ -n "$RUN_DIR" && -x "$JIRA" && -f "$HOME/.gl_jira" ]]; then
+  echo
+  printf '  Jira ticket or link (Enter to skip): '
+  read -r TICKET || TICKET=""
+  if [[ -n "$TICKET" ]]; then
+    rm -f "$RUN_DIR_FILE"
+    trap - EXIT
+    exec "$JIRA" "$TICKET" "$RUN_DIR"
+  fi
+fi

@@ -6,6 +6,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN="shivs_cool_log_script.sh"
 MENU="shivs_log_menu.sh"
+JIRA="shivs_jira_upload.sh"
 MARK_OPEN="# >>> lab log tools >>>"
 MARK_CLOSE="# <<< lab log tools <<<"
 
@@ -19,16 +20,19 @@ case "$(uname -s)" in
     OS="macOS"
     RC="$HOME/.zshrc"
     FZF_HINT="brew install fzf"
+    JQ_HINT="brew install jq"
     ;;
   MINGW*|MSYS*|CYGWIN*)
     OS="Windows (Git Bash)"
     RC="$HOME/.bashrc"
     FZF_HINT="winget install fzf      (or: scoop install fzf)"
+    JQ_HINT="winget install jqlang.jq  (or: scoop install jq)"
     ;;
   *)
     OS="Linux"
     RC="$HOME/.bashrc"
     FZF_HINT="sudo apt install fzf     (or your distro's package manager)"
+    JQ_HINT="sudo apt install jq      (or your distro's package manager)"
     ;;
 esac
 
@@ -41,7 +45,7 @@ sed_inplace() {
   fi
 }
 
-for f in "$MAIN" "$MENU"; do
+for f in "$MAIN" "$MENU" "$JIRA"; do
   [[ -f "$HERE/$f" ]] || { warn "missing $f -- copy the whole folder, not just install.sh"; exit 1; }
 done
 
@@ -50,6 +54,7 @@ step "Checking what's installed"
 say "   platform: $OS"
 say "   ssh:      $(command -v ssh || echo MISSING)"
 say "   fzf:      $(command -v fzf || echo 'MISSING (needed for glm only)')"
+say "   jq:       $(command -v jq || echo 'MISSING (needed for glj only)')"
 if ! command -v ssh >/dev/null; then
   warn "No ssh found."
   [[ "$OS" == Windows* ]] && warn "Reinstall Git for Windows and keep the bundled OpenSSH."
@@ -59,6 +64,10 @@ if ! command -v fzf >/dev/null; then
   warn "fzf is missing. Install it, then re-run this script:"
   warn "    $FZF_HINT"
   warn "(gl will still work without it; glm won't.)"
+fi
+if ! command -v jq >/dev/null; then
+  warn "jq is missing. You only need it to attach logs to Jira with glj:"
+  warn "    $JQ_HINT"
 fi
 
 # --- 2. lab username --------------------------------------------------------
@@ -81,7 +90,7 @@ fi
 
 # --- 3. install the scripts -------------------------------------------------
 step "Installing scripts into $HOME"
-for f in "$MAIN" "$MENU"; do
+for f in "$MAIN" "$MENU" "$JIRA"; do
   if [[ -e "$HOME/$f" ]]; then
     cp "$HOME/$f" "$HOME/$f.backup-$(date +%Y%m%d%H%M%S)"
     say "   backed up existing $f"
@@ -100,19 +109,28 @@ fi
 # --- 4. shell functions -----------------------------------------------------
 step "Adding gl / glm to $RC"
 touch "$RC"
+# An existing block gets rewritten rather than skipped -- otherwise an upgrade
+# that adds a new command (glj did) would never reach anyone already set up.
 if grep -qF "$MARK_OPEN" "$RC" 2>/dev/null; then
-  say "   already present, leaving it alone"
-else
+  RC_TMP="$(mktemp)"
+  awk -v o="$MARK_OPEN" -v c="$MARK_CLOSE" '
+    $0 == o { skip = 1 }
+    skip == 0 { print }
+    $0 == c { skip = 0 }
+  ' "$RC" > "$RC_TMP"
+  mv "$RC_TMP" "$RC"
+  say "   refreshing the existing block"
+fi
   cat >> "$RC" <<EOF
 
 $MARK_OPEN
 # Always run from home so logs land in ~/LOGS_*
 gl()  { (cd ~ && ./$MAIN "\$@"); }
 glm() { (cd ~ && ./$MENU); }
+glj() { (cd ~ && ./$JIRA "\$@"); }
 $MARK_CLOSE
 EOF
-  say "   added"
-fi
+  say "   added gl, glm, glj"
 
 # Git Bash reads ~/.bash_profile, which does not always pull in ~/.bashrc.
 if [[ "$OS" == Windows* ]]; then

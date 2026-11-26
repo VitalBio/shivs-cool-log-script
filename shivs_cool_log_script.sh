@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 2.8.0
+# VERSION: 2.9.0
 set -euo pipefail
 shopt -s nullglob
 
@@ -219,5 +219,9 @@ for service in $SERVICES; do
     echo "  WARNING: failed to fetch $service from $HOST" >&2
   fi
 done
+
+# The menu passes GL_RUN_DIR_FILE so it can find out where the logs landed
+# without having to parse the output below.
+[[ -n "${GL_RUN_DIR_FILE:-}" ]] && printf '%s\n' "$RUN_DIR" > "$GL_RUN_DIR_FILE"
 
 echo "Done. Logs saved to $RUN_DIR/"
