@@ -19,6 +19,17 @@ your home directory.
 
 Setting up for the first time instead? Skip to [Setup](#setup).
 
+### If you cloned before the move
+
+The repo used to live at `shivthakar-vital/shivs-cool-log-script`. GitHub
+redirects the old address, so an existing clone keeps working — but point it at
+the real one anyway, since the redirect stops working if anything is ever
+created at the old path:
+
+```bash
+git -C shivs-cool-log-script remote set-url origin https://github.com/VitalBio/shivs-cool-log-script.git
+```
+
 ---
 
 Pull `journalctl` logs off the lab devices without SSHing in by hand, and tail
@@ -62,10 +73,22 @@ work too. Close and reopen Git Bash afterwards so both land on your `PATH`.
 
 ### 2. Clone and run the installer
 
+This repo lives in the **VitalBio** org and is private, so you need to be a
+member with read access. If the clone fails with *repository not found*, that
+is what's missing — ask rather than retrying, the error is misleading.
+
 ```bash
 git clone https://github.com/VitalBio/shivs-cool-log-script.git
 cd shivs-cool-log-script
 bash install.sh
+```
+
+Over HTTPS, GitHub asks for your username and a **personal access token** — not
+your account password, which it stopped accepting years ago. If you already
+have an SSH key on your GitHub account, this avoids the whole business:
+
+```bash
+git clone git@github.com:VitalBio/shivs-cool-log-script.git
 ```
 
 It asks one question — your account name on the lab devices, i.e. the
