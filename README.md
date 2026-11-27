@@ -188,9 +188,13 @@ convenience only; `gl` on the command line always wants the type spelled out.
 
 ## Attaching logs to Jira
 
-`glj` uploads a log run to a Jira ticket. Log folders are tarred and gzipped
-first — journald text compresses about 30x, which is usually the difference
-between "too big for Jira" and "fine".
+`glj` uploads a log run to a Jira ticket.
+
+Each log file goes up as its own attachment, so Jira previews them in the
+browser and people can read them without downloading anything. If any single
+file is over your instance's size limit, the whole run is sent as one `.tar.gz`
+instead — journald text compresses about 30x, which is usually the difference
+between "too big for Jira" and "fine". It tells you when it does this.
 
 ### One-time setup
 
@@ -217,6 +221,13 @@ glj PROD-1234                 # attach the most recent run
 glj PROD-1234 LOGS_11_26_26/cherry/11-26-26T10-15-00
 ```
 
+| flag | effect |
+|---|---|
+| `--separate` | always one attachment per log file; fails if any is too big |
+| `--archive` | always a single `.tar.gz`, even when the files would fit |
+| `--dry-run` | show what would be sent, upload nothing |
+| `--yes` | skip the confirmation prompt |
+
 The ticket can be a key or anything you copy out of the browser — these all work:
 
 ```
@@ -238,8 +249,8 @@ right one, and waits for you to confirm:
   Attach it? [y/N]
 ```
 
-Add `--yes` to skip the prompt, or `--dry-run` to pack and size-check without
-uploading anything.
+Each file is sent as its own request. If one fails partway through, it says
+which ones did land — they're on the ticket already — and exits non-zero.
 
 `glm` also offers this at the end of a fetch, but only once `glj --setup` has
 been run — if you don't use Jira you'll never see the prompt.
@@ -247,15 +258,16 @@ been run — if you don't use Jira you'll never see the prompt.
 ### If it won't upload
 
 The size cap is read from your Jira instance rather than guessed, and checked
-before anything is sent:
+before anything is sent. Normally an oversized run just switches to an archive
+on its own:
 
 ```
-  Too big: 340.2 MB, and your-site.atlassian.net allows 100.0 MB.
-  Fetch a narrower time range and try again.
+  Largest file is 180.4 MB, over the 100.0 MB limit -- packing instead.
+  Packing 11-26-26T10-15-00 ... 412.7 MB -> 13.1 MB (32x smaller)
 ```
 
-A full-day pull from a busy instrument can exceed the cap even compressed.
-Re-fetch the window you actually need.
+A full-day pull from a busy instrument can exceed the cap even compressed. If
+that happens, re-fetch the window you actually need.
 
 ## Where logs go
 

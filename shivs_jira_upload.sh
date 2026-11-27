@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.0.0
+# VERSION: 1.1.0
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -33,7 +33,9 @@ Usage:
   glj <TICKET>                 attach the most recent log run
   glj <TICKET> <path>          attach a specific run folder or file
   glj <TICKET> <path> --yes    skip the confirmation prompt
-  glj <TICKET> <path> --dry-run  pack and check, but don't upload
+  glj <TICKET> <path> --dry-run  check sizes, but don't upload
+  glj <TICKET> <path> --separate force one attachment per log file
+  glj <TICKET> <path> --archive  force a single .tar.gz
 
   TICKET: a key such as PROD-1234, or a link pasted from the browser, e.g.
           https://your-site.atlassian.net/browse/PROD-1234
@@ -197,13 +199,16 @@ TICKET="$(normalize_ticket "$RAW_TICKET")"
 TARGET=""
 ASSUME_YES=0
 DRY_RUN=0
+FORCE_MODE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --yes|-y)   ASSUME_YES=1; shift ;;
-    --dry-run)  DRY_RUN=1; shift ;;
-    -*)         die "Unknown option '$1'." ;;
-    *)          [[ -n "$TARGET" ]] && die "Only one path at a time."
-                TARGET="$1"; shift ;;
+    --yes|-y)    ASSUME_YES=1; shift ;;
+    --dry-run)   DRY_RUN=1; shift ;;
+    --separate)  FORCE_MODE="separate"; shift ;;
+    --archive)   FORCE_MODE="archive"; shift ;;
+    -*)          die "Unknown option '$1'." ;;
+    *)           [[ -n "$TARGET" ]] && die "Only one path at a time."
+                 TARGET="$1"; shift ;;
   esac
 done
 
@@ -221,41 +226,87 @@ load_creds
 LIMIT="$(attachment_limit)" || die "Couldn't reach Jira. Check the network, or re-run glj --setup."
 SUMMARY="$(issue_summary "$TICKET")"
 
-# --- pack -------------------------------------------------------------------
+# --- decide what to send ----------------------------------------------------
+#
+# Separate .txt files are nicer on the ticket: Jira previews them in the
+# browser, so people read them without downloading and unpacking anything.
+# That only works while every file is under the instance's limit, so an
+# oversized run falls back to a single tar.gz (journald text packs ~30x).
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/glj.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-if [[ -d "$TARGET" ]]; then
-  BASE="$(basename "$TARGET")"
-  PARENT="$(basename "$(dirname "$TARGET")")"
-  UPLOAD="$WORK/${PARENT}_${BASE}.tar.gz"
-  RAW="$(find "$TARGET" -type f -exec ls -l {} \; | awk '{s+=$5} END{print s+0}')"
-  printf '  Packing %s ... ' "$BASE"
-  # COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
-  COPYFILE_DISABLE=1 tar czf "$UPLOAD" -C "$(dirname "$TARGET")" "$BASE"
-  PACKED="$(size_of "$UPLOAD")"
-  if [[ "$RAW" -gt 0 && "$PACKED" -gt 0 ]]; then
-    printf '%s -> %s (%sx smaller)\n' "$(human "$RAW")" "$(human "$PACKED")" \
-      "$(awk -v a="$RAW" -v b="$PACKED" 'BEGIN{printf "%.0f", a/b}')"
-  else
-    printf '%s\n' "$(human "$PACKED")"
-  fi
+UPLOADS=()
+MODE=""
+TOTAL=0
+
+if [[ -f "$TARGET" ]]; then
+  MODE="single"
+  UPLOADS=("$TARGET")
+  TOTAL="$(size_of "$TARGET")"
 else
-  UPLOAD="$TARGET"
-  PACKED="$(size_of "$UPLOAD")"
+  FILES=()
+  while IFS= read -r f; do FILES+=("$f"); done < <(find "$TARGET" -type f -name '*.txt' | sort)
+  [[ ${#FILES[@]} -gt 0 ]] || die "No .txt log files found in $TARGET"
+
+  RAW=0
+  BIGGEST=0
+  for f in "${FILES[@]}"; do
+    sz="$(size_of "$f")"
+    RAW=$((RAW + sz))
+    [[ "$sz" -gt "$BIGGEST" ]] && BIGGEST="$sz"
+  done
+
+  if [[ -n "$FORCE_MODE" ]]; then
+    MODE="$FORCE_MODE"
+  elif [[ "$BIGGEST" -le "$LIMIT" ]]; then
+    MODE="separate"
+  else
+    MODE="archive"
+  fi
+
+  if [[ "$MODE" == "separate" ]]; then
+    UPLOADS=("${FILES[@]}")
+    TOTAL="$RAW"
+    if [[ "$BIGGEST" -gt "$LIMIT" ]]; then
+      die "$(printf 'The largest file is %s and %s allows %s.\n  Drop --separate to send a compressed archive instead, or fetch a narrower range.' \
+            "$(human "$BIGGEST")" "$JIRA_SITE" "$(human "$LIMIT")")"
+    fi
+  else
+    BASE="$(basename "$TARGET")"
+    PARENT="$(basename "$(dirname "$TARGET")")"
+    ARCHIVE="$WORK/${PARENT}_${BASE}.tar.gz"
+    [[ -z "$FORCE_MODE" ]] && \
+      printf '  Largest file is %s, over the %s limit -- packing instead.\n' \
+        "$(human "$BIGGEST")" "$(human "$LIMIT")"
+    printf '  Packing %s ... ' "$BASE"
+    # COPYFILE_DISABLE stops macOS tar from adding ._ metadata files.
+    COPYFILE_DISABLE=1 tar czf "$ARCHIVE" -C "$(dirname "$TARGET")" "$BASE"
+    UPLOADS=("$ARCHIVE")
+    TOTAL="$(size_of "$ARCHIVE")"
+    printf '%s -> %s (%sx smaller)\n' "$(human "$RAW")" "$(human "$TOTAL")" \
+      "$(awk -v a="$RAW" -v b="$TOTAL" 'BEGIN{printf "%.0f", (b>0)? a/b : 0}')"
+  fi
 fi
 
-if [[ "$PACKED" -gt "$LIMIT" ]]; then
-  die "$(printf 'Too big: %s, and %s allows %s.\n  Fetch a narrower time range and try again.' \
-        "$(human "$PACKED")" "$JIRA_SITE" "$(human "$LIMIT")")"
+# A single file given by hand still has to fit.
+if [[ "$MODE" == "single" && "$TOTAL" -gt "$LIMIT" ]]; then
+  die "$(printf 'Too big: %s, and %s allows %s.' \
+        "$(human "$TOTAL")" "$JIRA_SITE" "$(human "$LIMIT")")"
 fi
 
 # --- confirm ----------------------------------------------------------------
 
 echo
 printf '  Ticket:  %s  %s\n' "$TICKET" "$SUMMARY"
-printf '  File:    %s  (%s)\n' "$(basename "$UPLOAD")" "$(human "$PACKED")"
+if [[ ${#UPLOADS[@]} -eq 1 ]]; then
+  printf '  File:    %s  (%s)\n' "$(basename "${UPLOADS[0]}")" "$(human "$TOTAL")"
+else
+  printf '  Files:   %s attachments, %s total\n' "${#UPLOADS[@]}" "$(human "$TOTAL")"
+  for f in "${UPLOADS[@]}"; do
+    printf '             %-52s %s\n' "$(basename "$f")" "$(human "$(size_of "$f")")"
+  done
+fi
 printf '  To:      https://%s/browse/%s\n' "$JIRA_SITE" "$TICKET"
 echo
 
@@ -265,31 +316,51 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 if [[ "$ASSUME_YES" -ne 1 ]]; then
-  printf '  Attach it? [y/N] '
-  read -r reply
+  printf '  Attach %s? [y/N] ' "$([[ ${#UPLOADS[@]} -eq 1 ]] && echo "it" || echo "them")"
+  read -r reply || reply=""
   [[ "$reply" =~ ^[Yy]$ ]] || { echo "  Cancelled, nothing uploaded."; exit 0; }
 fi
 
 # --- upload -----------------------------------------------------------------
+#
+# One request per file. The API accepts several at once, but it is not stated
+# whether uploadLimit is measured per file or per request -- one file per
+# request is correct under either reading.
 
-RESP="$(jira_curl -w '\n%{http_code}' \
-  -X POST \
-  -H 'X-Atlassian-Token: no-check' \
-  -H 'Accept: application/json' \
-  --form "file=@$UPLOAD" \
-  "https://$JIRA_SITE/$API/issue/$TICKET/attachments")" \
-  || die "Upload failed -- couldn't reach $JIRA_SITE."
+DONE=0
+FAILED=()
 
-CODE="${RESP##*$'\n'}"; BODY="${RESP%$'\n'*}"
+for f in "${UPLOADS[@]}"; do
+  name="$(basename "$f")"
+  if ! RESP="$(jira_curl -w '\n%{http_code}' \
+        -X POST \
+        -H 'X-Atlassian-Token: no-check' \
+        -H 'Accept: application/json' \
+        --form "file=@$f" \
+        "https://$JIRA_SITE/$API/issue/$TICKET/attachments")"; then
+    FAILED+=("$name (couldn't reach $JIRA_SITE)")
+    continue
+  fi
+  CODE="${RESP##*$'\n'}"; BODY="${RESP%$'\n'*}"
+  case "$CODE" in
+    200) DONE=$((DONE + 1))
+         printf '  attached %s\n' "$(printf '%s' "$BODY" | jq -r '.[0].filename')" ;;
+    403) FAILED+=("$name (not allowed to attach to $TICKET)") ;;
+    404) FAILED+=("$name ($TICKET not visible to your account)") ;;
+    413) FAILED+=("$name (rejected as too large)") ;;
+    *)   FAILED+=("$name (HTTP $CODE)") ;;
+  esac
+done
 
-case "$CODE" in
-  200)
-    printf '  Attached %s to %s\n' \
-      "$(printf '%s' "$BODY" | jq -r '.[0].filename')" "$TICKET"
-    printf '  https://%s/browse/%s\n' "$JIRA_SITE" "$TICKET"
-    ;;
-  403) die "Your account isn't allowed to attach files to $TICKET." ;;
-  404) die "$TICKET disappeared, or your account can't see it." ;;
-  413) die "$JIRA_SITE rejected the file as too large (limit $(human "$LIMIT"))." ;;
-  *)   die "$(printf 'Upload failed with HTTP %s:\n  %s' "$CODE" "$BODY")" ;;
-esac
+echo
+if [[ ${#FAILED[@]} -eq 0 ]]; then
+  printf '  Done -- %s attached to %s\n' \
+    "$([[ "$DONE" -eq 1 ]] && echo "1 file" || echo "$DONE files")" "$TICKET"
+  printf '  https://%s/browse/%s\n' "$JIRA_SITE" "$TICKET"
+else
+  # Say plainly what did land -- those attachments are on the ticket already.
+  printf '  %s of %s attached. These did not:\n' "$DONE" "${#UPLOADS[@]}" >&2
+  for m in "${FAILED[@]}"; do printf '    %s\n' "$m" >&2; done
+  printf '  https://%s/browse/%s\n' "$JIRA_SITE" "$TICKET" >&2
+  exit 1
+fi
