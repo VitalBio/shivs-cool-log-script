@@ -63,7 +63,7 @@ work too. Close and reopen Git Bash afterwards so both land on your `PATH`.
 ### 2. Clone and run the installer
 
 ```bash
-git clone https://github.com/shivthakar-vital/shivs-cool-log-script.git
+git clone https://github.com/VitalBio/shivs-cool-log-script.git
 cd shivs-cool-log-script
 bash install.sh
 ```
