@@ -109,11 +109,20 @@ class SettingsPage(QWidget):
     # ── filling it in ─────────────────────────────────────────────────────────
 
     def refresh(self):
-        self._rows(self.script_grid, [
-            ("Fetch  (gl)", scripts.fetch_script()),
-            ("Menu  (glm)", scripts.menu_script()),
-            ("Jira upload  (glj)", scripts.jira_script()),
-        ], show_missing=True)
+        label_for = {scripts.FETCH_NAME: "Fetch  (gl)", scripts.MENU_NAME: "Menu  (glm)",
+                     scripts.JIRA_NAME: "Jira upload  (glj)"}
+        path_for = {scripts.FETCH_NAME: scripts.fetch_script(),
+                    scripts.MENU_NAME: scripts.menu_script(),
+                    scripts.JIRA_NAME: scripts.jira_script()}
+        rows = []
+        for name, theirs, ours in scripts.versions():
+            # The version is here so "is my gl the one this app expects?" can be
+            # answered by looking. They are kept in step automatically.
+            note = f"v{theirs}" if theirs else "not installed"
+            if theirs and ours and theirs != ours:
+                note += f"  ·  this app carries v{ours}"
+            rows.append((f"{label_for[name]}   {note}", path_for[name]))
+        self._rows(self.script_grid, rows, show_missing=True)
 
         if scripts.jira_ready():
             self.jira_state.setText("Jira is set up — the Fetch page can attach a run to a "

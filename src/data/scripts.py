@@ -254,17 +254,23 @@ def version_of(path):
     return tuple(int(n) for n in match.group(1).split(".")) if match else ()
 
 
-def _body(path):
-    """The script without its VERSION line.
+# Lines that are *meant* to differ between the copy in the app and the copy in
+# someone's home folder, and so say nothing about whether the script changed:
+#
+#   # VERSION:   one number covers the app and all three scripts, so a release
+#               that only touched the app still moves theirs
+#   SSH_USER=   the installer writes the lab account name in. An installed copy
+#               therefore differs here for ever, which once made every script
+#               look permanently out of date.
+_NOT_A_DIFFERENCE = ("# VERSION:", "SSH_USER=")
 
-    One number covers the app and all three scripts, so a release that only
-    touched the app still moves their numbers. Comparing what's left tells a
-    script that actually changed from one that was carried along by someone
-    else's release -- and saves asking people to replace a file with itself.
-    """
+
+def _body(path):
+    """The script with the personalised lines taken out, for comparing two copies."""
     try:
         with open(path) as fh:
-            return "".join(ln for ln in fh if not ln.startswith("# VERSION:"))
+            return "".join(ln for ln in fh
+                           if not ln.startswith(_NOT_A_DIFFERENCE))
     except OSError:
         return ""
 
@@ -329,6 +335,60 @@ def refresh_from_bundle():
     if updated:
         invalidate()           # the scripts themselves changed under us
     return updated, ""
+
+
+def sync_version_lines():
+    """Make the `# VERSION:` line in each installed script match the app's copy.
+
+    A release moves one number across the app and all three scripts, so a script
+    the release didn't touch still gets a new number. Replacing the whole file
+    for that would be noise; leaving it alone means the numbers drift apart and
+    "is my gl the one this app expects?" stops being answerable by looking.
+
+    So just the line is rewritten. It is a comment, nothing executes differently,
+    and there is nothing worth backing up.
+    """
+    changed = []
+    for name in (FETCH_NAME, MENU_NAME, JIRA_NAME):
+        src = bundled(name)
+        dst = os.path.join(LOG_ROOT, name)
+        if not src or not os.path.exists(dst):
+            continue
+        ours = version_of(src)
+        if not ours or ours == version_of(dst):
+            continue
+        if _body(src) != _body(dst):
+            continue            # a real difference; refresh_from_bundle handles it
+        try:
+            with open(src) as fh:
+                wanted = next((ln for ln in fh if ln.startswith("# VERSION:")), "")
+            if not wanted:
+                continue
+            with open(dst) as fh:
+                lines = fh.readlines()
+            for i, line in enumerate(lines):
+                if line.startswith("# VERSION:"):
+                    lines[i] = wanted
+                    break
+            else:
+                continue
+            with open(dst, "w") as fh:
+                fh.writelines(lines)
+        except OSError:
+            continue
+        changed.append(name)
+    return changed
+
+
+def versions():
+    """[(name, installed version, bundled version)] for every script, for Settings."""
+    out = []
+    for name in (FETCH_NAME, MENU_NAME, JIRA_NAME):
+        dst = os.path.join(LOG_ROOT, name)
+        theirs = ".".join(map(str, version_of(dst))) if os.path.exists(dst) else ""
+        ours = ".".join(map(str, version_of(bundled(name)))) if bundled(name) else ""
+        out.append((name, theirs, ours))
+    return out
 
 
 def _set_ssh_user(path, user):

@@ -7,6 +7,28 @@ The red Run button already says it, and saying it twice made the cards busier
 without making anything clearer. The button keeps a tooltip for anyone who
 wants it spelled out, and the confirmation dialog is unchanged.
 
+The app no longer asks before bringing `gl` / `glm` / `glj` into line with
+itself — it just does it. The window and the scripts are released together, and
+a gap between them doesn't look like a gap: it looks like History quietly not
+filling up. Asking put that choice in front of someone with no way to judge it.
+
+Two things had to be right before doing it unasked:
+
+- **The lab account name no longer counts as a difference.** The installer
+  writes it into the fetch script, so an installed copy differs from the app's
+  copy on that line for ever. Only the version line was being ignored, so every
+  configured Mac looked permanently out of date — a prompt every launch before,
+  and a rewrite plus a backup file every launch now. Both personalised lines are
+  ignored when comparing.
+- **A new version number alone doesn't rewrite a file.** One number covers the
+  app and all three scripts, so a script a release didn't touch still gets a new
+  number. Just that line is rewritten, in place, with no backup — it's a
+  comment. The numbers stay in step, which is what makes the version shown in
+  Settings worth reading.
+
+Settings now lists each script's version next to its path, and says so when the
+app carries a different one.
+
 ## v3.0.1
 
 Error and warning lines stand out in the log panes.

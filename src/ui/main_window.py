@@ -95,7 +95,7 @@ class MainWindow(QMainWindow):
         self.ota_timer.timeout.connect(self._offer_update)
         self.ota_timer.start(5 * 60 * 1000)
         QTimer.singleShot(1200, lambda: self.check_for_update(manual=False))
-        QTimer.singleShot(700, self._offer_script_refresh)
+        QTimer.singleShot(700, self._sync_scripts)
 
         missing = scripts.missing()
         if missing:
@@ -408,36 +408,37 @@ class MainWindow(QMainWindow):
 
     # ── the shell scripts underneath ──────────────────────────────────────────
 
-    def _offer_script_refresh(self):
-        """The app carries the scripts it expects; offer to put them in place.
+    def _sync_scripts(self):
+        """Bring the scripts in the home folder up to the ones this app carries.
 
-        Worth asking rather than just doing: those copies are files people are
-        told they can edit, and replacing one silently would throw that away.
+        No prompt. The window and the scripts are one thing released together,
+        and a gap between them doesn't look like a gap -- it looks like History
+        quietly not filling up. Asking put that choice in front of someone who
+        had no way to judge it.
+
+        What makes this safe to do unasked is that it almost never fires: a copy
+        is only replaced when the script itself differs, ignoring the version
+        line and the lab account name, which are meant to differ. The account
+        name is carried across and the old copy is kept alongside.
         """
-        stale = scripts.stale()
-        if not stale or self._updating:
+        if self._updating:
             return
-        lines = "\n".join(f"    {name}      {old} → {new}" for name, old, new in stale)
-        box = QMessageBox(self)
-        box.setWindowTitle(APP_TITLE)
-        box.setIcon(QMessageBox.Question)
-        box.setText("The commands in your home folder are older than this app.")
-        box.setInformativeText(
-            f"{APP_TITLE} runs these, so until they are updated some of what this "
-            f"window shows won't work — History only fills up once the new gl is "
-            f"writing to it.\n\n{lines}\n\n"
-            "Your lab account name is kept, and the old copies are backed up "
-            "next to them.")
-        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText("Update them")
-        box.button(QMessageBox.Cancel).setText("Not now")
-        box.setDefaultButton(QMessageBox.Ok)
-        if box.exec_() != QMessageBox.Ok:
-            return
-        updated, error = scripts.refresh_from_bundle()
+        error = ""
+        updated = []
+        if scripts.stale():
+            updated, error = scripts.refresh_from_bundle()
+        # Whatever is left differs only in its version line, which is a comment.
+        # Bringing it into step keeps "is my gl the one this app expects?"
+        # answerable by looking, which a full replacement isn't worth.
+        renumbered = scripts.sync_version_lines()
         if error:
-            QMessageBox.warning(self, APP_TITLE, error)
+            self.set_busy(False, error)
+            return
+        if not updated and not renumbered:
+            return
+        scripts.invalidate()
+        self.show_page(self.current_page())      # re-read hosts, types, defaults
         if updated:
-            self.set_busy(False, f"Updated {', '.join(updated)}. Open a new terminal "
-                                 f"for gl and glm to pick it up.")
-            self.show_page(self.current_page())      # re-read hosts, types, defaults
+            names = ", ".join(n.replace("shivs_", "").replace(".sh", "") for n in updated)
+            self.set_busy(False, f"Updated {names} to match this app — open a new "
+                                 f"terminal for gl and glm to pick it up.")

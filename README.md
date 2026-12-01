@@ -5,9 +5,12 @@
 **If you have The Lore Keeper**, it does this for you: it checks on launch
 and every hour, downloads a new version in the background, and asks before
 installing. The ⬆ button in the sidebar installs a waiting one straight away.
-It also notices when the `gl` / `glm` / `glj` in your home folder are older than
-the app and offers to replace them, keeping your lab account name and backing up
-what was there.
+It also keeps the `gl` / `glm` / `glj` in your home folder in step with itself,
+without asking — they're released together, and a mismatch doesn't announce
+itself, it just makes things quietly not work. A script that actually changed is
+replaced (your lab account name carried across, the old copy kept alongside); one
+that only has an older version number has that line brought up to date and
+nothing else. Settings shows the version of each.
 
 **From the terminal**, or to update both at once, run **both** commands.
 `git pull` on its own updates this folder but not the scripts you actually run,
