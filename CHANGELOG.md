@@ -6,7 +6,7 @@
 terminal are unchanged; the window runs those same scripts, so the two can't
 drift apart.
 
-### New: the The Lore Keeper app
+### New: The Lore Keeper
 
 - **Fetch** — device, services and time range on one screen instead of four
   questions in a row. Picking a device fills in the services it normally uses,
