@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.1.0
+# VERSION: 1.2.0
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -23,6 +23,27 @@ JIRA_TOKEN_FILE="$LOG_ROOT/.gl_jira_token"
 API="rest/api/3"
 
 die() { printf '  %s\n' "$*" >&2; exit 1; }
+
+# The same history file the fetch script writes. Noting the ticket here is what
+# lets the Lab Logs window show which ticket a run ended up on.
+HISTORY_FILE="$LOG_ROOT/.gl_history.jsonl"
+
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+record_ticket() {
+  local src="$1" rel
+  [[ -f "$src" ]] && src="$(dirname "$src")"
+  rel="${src#"$LOG_ROOT"/}"
+  rel="${rel#"$ARCHIVE_DIR"/}"
+  # Only record real run folders, so attaching a file from elsewhere doesn't
+  # invent a history entry that points nowhere.
+  [[ -d "$LOG_ROOT/$rel" || -d "$LOG_ROOT/$ARCHIVE_DIR/$rel" ]] || return 0
+  printf '{"v":1,"kind":"ticket","at":"%s","run_dir":"%s","ticket":"%s"}\n' \
+    "$(date '+%Y-%m-%dT%H:%M:%S')" "$(json_escape "$rel")" "$(json_escape "$TICKET")" \
+    >> "$HISTORY_FILE" 2>/dev/null || true
+}
 
 # ---------------------------------------------------------------------------
 
@@ -357,6 +378,7 @@ if [[ ${#FAILED[@]} -eq 0 ]]; then
   printf '  Done -- %s attached to %s\n' \
     "$([[ "$DONE" -eq 1 ]] && echo "1 file" || echo "$DONE files")" "$TICKET"
   printf '  https://%s/browse/%s\n' "$JIRA_SITE" "$TICKET"
+  record_ticket "$TARGET"
 else
   # Say plainly what did land -- those attachments are on the ticket already.
   printf '  %s of %s attached. These did not:\n' "$DONE" "${#UPLOADS[@]}" >&2

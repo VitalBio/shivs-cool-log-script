@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.5.0
+# VERSION: 1.6.0
 # Menu front-end for shivs_cool_log_script.sh -- run it as `glm`.
 # Every screen just builds a normal command line and prints it before running,
 # so anyone who uses this a few times can graduate to typing `gl` directly.
@@ -139,6 +139,12 @@ remember_host() {
   printf '%s\n' "$h" >> "$EXTRA_HOSTS"
   printf '  remembered %s -- it will be in the list next time.\n' "$h" >&2
 }
+
+# The device list, most recently pulled first -- the same order this menu shows.
+# The Lab Logs window asks for it here so both front ends offer the same devices.
+case "${1:-}" in
+  --list-hosts) sorted_hosts; exit 0 ;;
+esac
 
 [[ -x "$SCRIPT" ]] || { echo "Can't find $SCRIPT" >&2; exit 1; }
 

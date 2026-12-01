@@ -50,3 +50,19 @@ git tag -d v1.1.0
 
 The Slack message stays up — it's already been posted. Publish a follow-up
 release saying what happened rather than trying to make it look like it didn't.
+
+## The Lab Logs app (since v3.0.0)
+
+`src/app_info.py` holds `APP_VERSION`. Keep it equal to the tag you are about to
+push — `scripts/build_mac.sh` stamps it into the bundle, and Settings compares
+it against the latest release to decide whether an update exists.
+
+There is no CI build: this repo is private and people install by cloning it, so
+`bash install.sh` builds the app on their own Mac. That means a release is the
+tag and the notes, same as before — nothing to upload.
+
+Before tagging:
+
+```bash
+bash scripts/build_mac.sh --install   # it builds, and it runs
+```

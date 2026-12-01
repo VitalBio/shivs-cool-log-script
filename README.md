@@ -33,20 +33,29 @@ git -C shivs-cool-log-script remote set-url origin https://github.com/VitalBio/s
 ---
 
 Pull `journalctl` logs off the lab devices without SSHing in by hand, and tail
-them live. Two commands: `gl` for the command line, `glm` for a menu.
+them live. Three commands and, on macOS, a window.
 
 ```
 gl cherry              # follow conductor logs live
 gl cherry ht 15        # last 15 min of ht driver + conductor, saved to disk
 glm                    # pick device / services / timeframe from a menu
+glj PROD-1234          # attach the last pull to a Jira ticket
 ```
+
+**Lab Logs** is the same thing in a window: device and time pickers, a history
+of every pull you've ever made with the ticket it went to, a live tail, and a
+short list of commands you can send to a device. It runs these same scripts, so
+whichever you use, the other still works. See
+[The Lab Logs window](#the-lab-logs-window).
 
 ---
 
 ## Setup
 
-Works on **macOS** and on **Windows** under Git Bash. Takes about two minutes
-either way. Steps 2 and 3 are identical on both; only step 1 differs.
+The commands work on **macOS** and on **Windows** under Git Bash, and take
+about two minutes either way. Steps 2 and 3 are identical on both; only step 1
+differs. The Lab Logs window is macOS-only for now — on Windows the installer
+skips it and everything else is the same.
 
 ### 1. Install the prerequisites
 
@@ -82,6 +91,11 @@ git clone https://github.com/VitalBio/shivs-cool-log-script.git
 cd shivs-cool-log-script
 bash install.sh
 ```
+
+On macOS the installer asks whether to build the Lab Logs window as well. The
+first build downloads PyQt5 and takes a couple of minutes; after that it is
+quick. Say no and you get exactly the commands and nothing else — pass
+`--no-app` to skip the question, or `--with-app` to answer yes up front.
 
 Over HTTPS, GitHub asks for your username and a **personal access token** — not
 your account password, which it stopped accepting years ago. If you already
@@ -126,6 +140,75 @@ That's it. `glm` should now open the menu.
 - **If every line errors with `$'\r': command not found`**, the scripts were
   checked out with Windows line endings. The repo pins them to LF via
   `.gitattributes`, so re-cloning fixes it.
+
+---
+
+## The Lab Logs window
+
+macOS only. Open it from Spotlight after the installer has built it, or build it
+yourself at any time:
+
+```bash
+bash scripts/build_mac.sh --install
+```
+
+It is a front end, not a replacement: every fetch it does is the same `gl`
+command you would have typed, and it prints that command above the button so you
+can see it. Nothing stops working in the terminal.
+
+### Fetch
+
+Pick a device and the services follow, because the window asks the script which
+type that device normally uses — the same answer `glm` pre-selects. Then a time
+range: a preset, a number of minutes, or two timestamps. A label and a Jira
+ticket are optional; fill in the ticket and the run is attached as soon as it
+lands.
+
+### History
+
+Every pull ever made, from the window and from the terminal both, with a
+calendar down the left to get around them.
+
+The useful part is that each run remembers its window as **real timestamps**. A
+"last 10 minutes" pull at 1:30pm is stored as 1:20pm–1:30pm, so **Re-download
+this window** means those ten minutes whenever you press it — next week, next
+month. Re-downloading a run whose folder you deleted works too: the folder is
+gone, the window isn't.
+
+Select a run to see what is in it, open it in Finder, or attach it to a ticket.
+
+The first time the window opens it reads the `LOGS_*` and `OLD_LOGS` folders
+already on your Mac and works out each old run's window from the timestamps
+inside the log files, so History starts out full. (Settings → **Scan for older
+runs** does it again if you copy folders in by hand.)
+
+> **On clocks.** A "last N minutes" fetch stays relative on the wire — the
+> device works out what "10 minutes ago" means, so its own clock is always the
+> right one. The absolute window written to the history comes from *your Mac's*
+> clock. If the two disagree, a re-download can be shifted by the difference.
+> The window notices and says so on the run's detail panel, using the timestamps
+> in the log files themselves.
+
+### Live
+
+`gl <host>` in a pane: conductor's journal as it happens, with a Stop button
+instead of Ctrl-C. Nothing is saved — use Fetch for that.
+
+### Commands
+
+A short list of things you can run on a device, with the exact command shown and
+a confirmation before anything happens. It ships with:
+
+| | |
+|---|---|
+| Remove Unrecoverable Flag | `db psql -c "delete from conductor.recovery_state;"` |
+| Conductor status | `systemctl status conductor-integrated.service --no-pager` |
+| Disk space | `df -h /` |
+
+There is deliberately **no box to type a command into**. The only way to add one
+is to edit `~/.gl_commands.json`, which keeps a new command a decision someone
+made on purpose, in a file you can read, rather than something a stray click can
+produce. See [Configuration](#configuration).
 
 ---
 
@@ -367,6 +450,37 @@ default_type_for() {
 Service types themselves live in `services_for()` in the same file, and the
 menu asks the script for them at runtime — so adding a type there makes it show
 up in the menu with no second edit.
+
+**`~/.gl_commands.json`** — what the window's Commands page is allowed to run.
+Created with three entries the first time the app opens. The page re-reads it
+every time you open it, so there is no restart after an edit.
+
+```json
+{
+  "v": 1,
+  "commands": [
+    {
+      "id": "remove-unrecoverable-flag",
+      "label": "Remove Unrecoverable Flag",
+      "description": "Clears conductor's recovery state.",
+      "command": "db psql -c \"delete from conductor.recovery_state;\"",
+      "danger": true,
+      "hosts": []
+    }
+  ]
+}
+```
+
+`danger: true` colours the button red and adds a line to the confirmation
+saying there is no undo. `hosts` limits a command to the devices listed —
+leave it empty for all of them. An entry without a `label` and a `command` is
+skipped, and the page says how many it skipped rather than failing quietly.
+
+**`~/.gl_history.jsonl`** — one line per fetch, written by `gl` itself, so runs
+made in a terminal show up in the window too. `glj` appends a line noting which
+ticket a run went to. It is append-only and nothing but the window reads it;
+delete it to start the history over, and Settings → **Scan for older runs**
+rebuilds what it can from the folders still on disk.
 
 ---
 

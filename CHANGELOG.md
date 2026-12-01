@@ -1,0 +1,68 @@
+# Changelog
+
+## v3.0.0
+
+**Lab Logs** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a
+terminal are unchanged; the window runs those same scripts, so the two can't
+drift apart.
+
+### New: the Lab Logs app
+
+- **Fetch** — device, services and time range on one screen instead of four
+  questions in a row. Picking a device fills in the services it normally uses,
+  so the common case is two clicks. The `gl …` line it is about to run is printed
+  above the button, which makes the window a way to learn the command.
+- **History** — every pull ever made, with a calendar to get around them. Each
+  row knows the window it covered as real timestamps, so **Re-download this
+  window** three weeks later still means the ten minutes you were looking at
+  then. Shows which Jira ticket a run was attached to.
+- **Live** — `gl <host>` in a pane, with a Stop button instead of Ctrl-C.
+- **Commands** — a short list of things you can run on a device, read from
+  `~/.gl_commands.json`. Ships with *Remove Unrecoverable Flag*
+  (`db psql -c "delete from conductor.recovery_state;"`), conductor status and
+  disk space. Every run shows the exact command and the device, and asks first.
+  There is no free-text box: adding a command means editing that file.
+- **Settings** — where everything lives, what still needs setting up, and an
+  update check.
+
+The first time it opens it reads the `LOGS_*` folders already on your Mac and
+builds a history from them, so History starts out full rather than empty. It
+works out each old run's window from the timestamps inside the log files.
+
+### The shell scripts
+
+- `gl` now writes one line per fetch to `~/.gl_history.jsonl` — from the terminal
+  too, so the window shows everything, not only what went through it. A
+  "last 10 minutes" pull is recorded as the two timestamps it meant.
+- `gl --ssh-target <host>` prints the `user@host` it would use.
+- `glm --list-hosts` prints the device list, most recently pulled first.
+- `glj` notes the ticket against the run it uploaded, which is where History
+  gets the ticket column from.
+- What goes over the wire is unchanged. A "last N minutes" fetch still sends
+  `-S -Nmin` and lets journalctl work it out on the device, so a device clock
+  that disagrees with your Mac can't shift the window.
+
+### Installing
+
+`bash install.sh` now offers to build and install the app as well. Say no, or
+pass `--no-app`, and you get exactly what you had before.
+
+```bash
+cd shivs-cool-log-script && git pull && bash install.sh
+```
+
+---
+
+## v2.1.0
+
+Separate attachments instead of a single `.tar.gz` when every file fits under
+the Jira instance's limit, so they can be read in the browser without
+downloading and unpacking.
+
+## v2.0.0
+
+`glj` — attach a fetched run to a Jira ticket by key or pasted link.
+
+## v1.0.0
+
+First tagged release: `gl`, `glm`, and the installer.

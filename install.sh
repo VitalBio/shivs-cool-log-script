@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Sets up the lab log tools (gl / glm) on macOS or on Windows under Git Bash.
+# Sets up the lab log tools (gl / glm / glj) and, on macOS, the Lab Logs window.
 # Run from the folder that contains it:  bash install.sh
+#   --with-app / --no-app   skip the question about building the window
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -141,7 +142,44 @@ if [[ "$OS" == Windows* ]]; then
   fi
 fi
 
-# --- 5. connectivity --------------------------------------------------------
+# --- 5. the Lab Logs window -------------------------------------------------
+step "Lab Logs, the window version"
+APP_WANTED=""
+case "${1:-}" in
+  --with-app) APP_WANTED=y ;;
+  --no-app)   APP_WANTED=n ;;
+esac
+if [[ "$OS" != "macOS" ]]; then
+  say "   Skipping -- the window is macOS-only for now."
+  say "   gl, glm and glj work here exactly as before."
+elif ! command -v python3 >/dev/null 2>&1; then
+  say "   Skipping -- no python3 on this Mac."
+  say "   Get it with:  xcode-select --install   then re-run this installer."
+else
+  if [[ -z "$APP_WANTED" ]]; then
+    say "   A window for all of the above: device and time pickers, a history of"
+    say "   every pull with the ticket it went to, and the device command list."
+    say "   It runs these same scripts, so nothing you already know changes."
+    printf '   build and install Lab Logs.app? [Y/n]: '
+    read -r APP_WANTED || APP_WANTED=""
+    APP_WANTED="${APP_WANTED:-y}"
+  fi
+  if [[ "$APP_WANTED" =~ ^[Yy]$ ]]; then
+    say "   Building. The first run downloads PyQt5, so give it a couple of minutes."
+    if bash "$HERE/scripts/build_mac.sh" --install; then
+      say "   installed Lab Logs.app"
+      APP_INSTALLED=1
+    else
+      # The window is a convenience; the commands are the tool. One failing is
+      # not a reason to call the whole install a failure.
+      warn "The build failed. gl, glm and glj are installed and working anyway."
+    fi
+  else
+    say "   Skipped. Later:  bash scripts/build_mac.sh --install"
+  fi
+fi
+
+# --- 6. connectivity --------------------------------------------------------
 step "Testing passwordless access"
 HOSTS="$(sed -n '/^HOSTS=(/,/^)/p' "$HOME/$MENU" | sed -n 's/^  \([A-Za-z0-9._-]*\)$/\1/p')"
 NEEDS_KEY=""
@@ -182,3 +220,9 @@ say "       gl cherry ht 15  last 15 min of ht + conductor"
 say ""
 say "   To attach logs to a Jira ticket, set that up once with:"
 say "       glj --setup"
+if [[ "${APP_INSTALLED:-0}" == "1" ]]; then
+  say ""
+  say "   Lab Logs is in your Applications folder -- open it from Spotlight."
+  say "   The first time it opens it reads the log folders you already have,"
+  say "   so its History starts out full rather than empty."
+fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 2.9.0
+# VERSION: 3.0.0
 set -euo pipefail
 shopt -s nullglob
 
@@ -98,11 +98,43 @@ archive_dir() {
   find "$d" -depth -type d -empty -delete
 }
 
+# Every fetch appends one line here, so the Lab Logs window shows runs made from
+# a terminal too -- and so "the last 10 minutes" is remembered as the two
+# timestamps it actually meant, which is what makes re-downloading it later work.
+HISTORY_FILE="$HOME/.gl_history.jsonl"
+
+# Minimal JSON string escaping. Most of these values are hostnames and
+# timestamps, but a nickname or a hand-typed time could still hold a quote.
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+# "N minutes ago" as an absolute local timestamp. BSD date (macOS) and GNU date
+# (Linux, Git Bash) spell this differently, so try both and fall back to now.
+minutes_ago() {
+  date -v-"$1"M '+%Y-%m-%d %H:%M:%S' 2>/dev/null \
+    || date -d "$1 minutes ago" '+%Y-%m-%d %H:%M:%S' 2>/dev/null \
+    || date '+%Y-%m-%d %H:%M:%S'
+}
+
+record_run() {
+  local minutes="null"
+  [[ "$MODE" == "minutes" ]] && minutes="$WINDOW"
+  printf '{"v":1,"kind":"run","at":"%s","host":"%s","host_short":"%s","type":"%s","mode":"%s","minutes":%s,"since":"%s","until":"%s","nick":"%s","run_dir":"%s","source":"%s"}\n' \
+    "$(date '+%Y-%m-%dT%H:%M:%S')" \
+    "$(json_escape "$HOST")" "$(json_escape "$HOST_SHORT")" \
+    "$(json_escape "$DEVICE_TYPE")" "$MODE" "$minutes" \
+    "$(json_escape "$HIST_SINCE")" "$(json_escape "$HIST_UNTIL")" \
+    "$(json_escape "$NICKNAME")" "$(json_escape "$RUN_DIR")" \
+    "${GL_SOURCE:-cli}" >> "$HISTORY_FILE" 2>/dev/null || true
+}
+
 # Small query interface so the menu front-end never has to parse this file.
 case "${1:-}" in
   --list-types)    device_types; exit 0 ;;
   --list-services) services_for "${2:-}"; exit 0 ;;
   --default-type)  default_type_for "${2:-}"; exit 0 ;;
+  --ssh-target)    ssh_target "${2:-}"; echo; exit 0 ;;
 esac
 
 # Pull the -n/--name flag out first so it can sit anywhere on the line, then
@@ -200,8 +232,16 @@ mkdir -p "$RUN_DIR"
 
 if [[ "$MODE" == "range" ]]; then
   TIME_ARGS="-S $(printf '%q' "$SINCE") -U $(printf '%q' "$UNTIL")"
+  HIST_SINCE="$SINCE"
+  HIST_UNTIL="$UNTIL"
 else
+  # Stays relative on the wire: journalctl works "-10min" out on the device, so a
+  # clock that disagrees with this Mac can't shift the window. The absolute
+  # version is only written to the history, where it is what makes a later
+  # re-download mean the same ten minutes.
   TIME_ARGS="-S $(printf '%q' "-${WINDOW}min")"
+  HIST_SINCE="$(minutes_ago "$WINDOW")"
+  HIST_UNTIL="$(date '+%Y-%m-%d %H:%M:%S')"
 fi
 
 for service in $SERVICES; do
@@ -223,5 +263,7 @@ done
 # The menu passes GL_RUN_DIR_FILE so it can find out where the logs landed
 # without having to parse the output below.
 [[ -n "${GL_RUN_DIR_FILE:-}" ]] && printf '%s\n' "$RUN_DIR" > "$GL_RUN_DIR_FILE"
+
+record_run
 
 echo "Done. Logs saved to $RUN_DIR/"
