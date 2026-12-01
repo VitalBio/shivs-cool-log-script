@@ -17,11 +17,21 @@ drift apart.
   window** three weeks later still means the ten minutes you were looking at
   then. Shows which Jira ticket a run was attached to.
 - **Live** — `gl <host>` in a pane, with a Stop button instead of Ctrl-C.
-- **Commands** — a short list of things you can run on a device, read from
-  `~/.gl_commands.json`. Ships with *Remove Unrecoverable Flag*
+- **Commands** — a short list of things you can run on a device. The list ships
+  inside the app (`commands.json`), so editing it in the repo and cutting a
+  release changes it for everyone; there is nothing to sync. It comes with
+  *Remove Unrecoverable Flag*
   (`db psql -c "delete from conductor.recovery_state;"`), conductor status and
-  disk space. Every run shows the exact command and the device, and asks first.
-  There is no free-text box: adding a command means editing that file.
+  disk space.
+
+  Editing from inside the app needs the admin passcode (`admin` for now) and
+  opens `~/.gl_commands.json` — additions for that Mac alone, layered on top.
+  The passcode is a guard rail, not a lock: it is a constant in the source, so
+  anyone who can open the bundle can read it.
+
+  There is no free-text box. Anything marked `danger` gets a dialog naming the
+  device and showing the exact line to be sent, with a box to tick before the
+  button works; Return cancels.
 - **Settings** — where everything lives, what still needs setting up, and an
   update check.
 

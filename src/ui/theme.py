@@ -60,6 +60,9 @@ STYLESHEET = f"""
     QPushButton#primary:disabled {{ background: #A9C2DA; border-color: #A9C2DA; color: #FFFFFF; }}
     QPushButton#danger {{ background: #FBE3E1; color: #A32D2D; border: 1px solid #F3C4BF; }}
     QPushButton#danger:hover {{ background: #F7D3CF; }}
+    QPushButton#danger:disabled {{
+        background: #F5F3EF; color: #BDB9B2; border: 1px solid {BORDER};
+    }}
     QPushButton#link {{ background: transparent; border: none; color: {ACCENT}; padding: 2px 4px; }}
     QPushButton#link:hover {{ text-decoration: underline; }}
     QPushButton#chip {{ border-radius: 15px; padding: 6px 14px; }}

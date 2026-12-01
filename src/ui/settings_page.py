@@ -128,7 +128,8 @@ class SettingsPage(QWidget):
         self._rows(self.files_grid, [
             ("History", history.HISTORY_FILE),
             ("Devices", scripts.HOSTS_FILE),
-            ("Commands", commands.COMMANDS_FILE),
+            ("Commands (shared)", commands.shared_path()),
+            ("Commands (this Mac)", commands.LOCAL_FILE),
             ("Logs", os.path.join(scripts.LOG_ROOT, "LOGS_<date>")),
             ("Archived logs", os.path.join(scripts.LOG_ROOT, scripts.ARCHIVE_DIR)),
         ])

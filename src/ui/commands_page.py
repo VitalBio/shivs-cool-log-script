@@ -1,10 +1,14 @@
 """
 The Commands page: the short list of things this app may do to a device.
 
-Every button here comes from ~/.gl_commands.json and nothing else. There is no
-place to type a command, so the only way to add one is to edit that file — which
-means a new command is a decision someone made on purpose, in a file you can read.
-Each run shows the exact line and which device it goes to, and asks first.
+The list comes with the app, so changing it in the repo and cutting a release
+changes it for everyone. There is no place to type a command, so the only way to
+add one is to edit a file — which means a new command is a decision someone made
+on purpose, somewhere it can be read back. Editing is behind a passcode.
+
+Every run shows the exact line and which device it goes to, and asks first. One
+marked `danger` asks harder: a dialog naming the device, with a box to tick
+before the button does anything.
 """
 
 import os
@@ -12,15 +16,75 @@ import subprocess
 import sys
 
 from PyQt5.QtWidgets import (
-    QComboBox, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import commands, scripts
 from ui.common import Card, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
-from ui.theme import AMBER, MUTED, SUBTLE
+from ui.theme import AMBER, BORDER, INK, MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
+
+
+class DangerDialog(QDialog):
+    """The confirmation for a command that changes something on a device.
+
+    A message box is too easy to click through for something with no undo, so
+    this one names the device in the heading, shows the command as it will be
+    sent, and keeps the button dead until the box is ticked.
+    """
+
+    def __init__(self, parent, cmd, host, target):
+        super().__init__(parent)
+        self.setWindowTitle(f"Run on {host}")
+        self.setMinimumWidth(520)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(12)
+
+        heading = QLabel(f"{cmd.label} on {host}")
+        heading.setStyleSheet(f"font-size:18px; font-weight:700; color:{INK};")
+        heading.setWordWrap(True)
+        root.addWidget(heading)
+
+        warning = QLabel("This changes data on the device. It cannot be undone.")
+        warning.setWordWrap(True)
+        warning.setStyleSheet("background:#FBE3E1; color:#A32D2D; border:1px solid #F3C4BF; "
+                              "border-radius:8px; padding:10px 12px; font-weight:600;")
+        root.addWidget(warning)
+
+        if cmd.description:
+            what = small(cmd.description, MUTED, 12)
+            what.setWordWrap(True)
+            root.addWidget(what)
+
+        root.addWidget(small("THIS IS WHAT GETS SENT", SUBTLE, 11))
+        line = mono(f"ssh {target}\n{cmd.command}", INK, 12)
+        line.setWordWrap(True)
+        line.setStyleSheet(line.styleSheet() +
+                           f"background:#F4F2EC; border:1px solid {BORDER}; "
+                           f"border-radius:8px; padding:10px 12px;")
+        root.addWidget(line)
+
+        self.agree = QCheckBox(f"I understand this changes data on {host}")
+        self.agree.toggled.connect(lambda on: self.run.setEnabled(on))
+        root.addWidget(self.agree)
+
+        buttons = QDialogButtonBox()
+        cancel = buttons.addButton("Cancel", QDialogButtonBox.RejectRole)
+        self.run = buttons.addButton(f"Run on {host}", QDialogButtonBox.AcceptRole)
+        self.run.setObjectName("danger")
+        self.run.setEnabled(False)
+        self.run.setAutoDefault(False)
+        # Return cancels. Nothing destructive should be one reflex keystroke away.
+        cancel.setDefault(True)
+        cancel.setAutoDefault(True)
+        cancel.setFocus()
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
 
 
 class CommandsPage(QWidget):
@@ -38,7 +102,8 @@ class CommandsPage(QWidget):
         root.setSpacing(16)
 
         edit_btn = QPushButton("Edit the list…")
-        edit_btn.clicked.connect(self._edit_file)
+        edit_btn.setToolTip("Needs the admin passcode.")
+        edit_btn.clicked.connect(self._edit_list)
         self.header = PageHeader("Commands", right=(edit_btn,))
         root.addWidget(self.header)
 
@@ -103,9 +168,15 @@ class CommandsPage(QWidget):
         host = self.host.currentData()
         cmds, note = commands.load()
         allowed = [c for c in cmds if c.allowed_on(host)] if host else cmds
-        self.header.set_sub(
-            f"{len(allowed)} command{'s' if len(allowed) != 1 else ''} for {host}"
-            if host else "No devices to send to yet.")
+        local = commands.local_count(allowed)
+        if host:
+            line = f"{len(allowed)} command{'s' if len(allowed) != 1 else ''} for {host}"
+            line += "  ·  shared with everyone, updated with the app"
+            if local:
+                line += f"  ·  {local} added on this Mac"
+            self.header.set_sub(line)
+        else:
+            self.header.set_sub("No devices to send to yet.")
 
         if note:
             self.list_lay.addWidget(small(note, AMBER, 12))
@@ -126,6 +197,8 @@ class CommandsPage(QWidget):
         head.addWidget(title(cmd.label, 14))
         if cmd.danger:
             head.addWidget(pill("changes data", "bad"))
+        if not cmd.shared:
+            head.addWidget(pill("this Mac only", "neutral"))
         head.addStretch(1)
         run = QPushButton("Run")
         run.setObjectName("danger" if cmd.danger else "primary")
@@ -154,29 +227,30 @@ class CommandsPage(QWidget):
         if not host or self.runner.running():
             return
         target = scripts.ssh_target(host)
-        box = QMessageBox(self)
-        box.setWindowTitle("Run on " + host)
-        box.setIcon(QMessageBox.Warning if cmd.danger else QMessageBox.Question)
-        box.setText(f"Run “{cmd.label}” on {host}?")
-        detail = f"This runs on {target}:\n\n    {cmd.command}\n"
         if cmd.danger:
-            detail += "\nThis one changes data on the device. There is no undo."
-        box.setInformativeText(detail)
-        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText("Run it")
-        box.setDefaultButton(QMessageBox.Cancel)
-        if box.exec_() != QMessageBox.Ok:
-            return
+            if DangerDialog(self, cmd, host, target).exec_() != QDialog.Accepted:
+                return
+        else:
+            box = QMessageBox(self)
+            box.setWindowTitle("Run on " + host)
+            box.setIcon(QMessageBox.Question)
+            box.setText(f"Run “{cmd.label}” on {host}?")
+            box.setInformativeText(f"This runs on {target}:\n\n    {cmd.command}\n")
+            box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
+            box.button(QMessageBox.Ok).setText("Run it")
+            box.setDefaultButton(QMessageBox.Cancel)
+            if box.exec_() != QMessageBox.Ok:
+                return
 
         self._running_label = f"{cmd.label} on {host}"
         self.console.clear()
         self.console.append_text(f"$ {cmd.pretty(host)}\n\n")
         self.stop_btn.show()
         self.win.set_busy(True, self._running_label)
-        # -o options are added here, where the argv is ours: a device that isn't
-        # reachable should say so in ten seconds rather than sit there.
-        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, cmd.command]
-        self.runner.start(argv)
+        # BatchMode and ConnectTimeout live on Command.argv, where the argv is
+        # ours: a device that isn't reachable should say so in ten seconds
+        # rather than sit there with no terminal to ask for a password.
+        self.runner.start(cmd.argv(host))
 
     def _finished(self, code, _run_dir):
         self.stop_btn.hide()
@@ -192,9 +266,25 @@ class CommandsPage(QWidget):
         else:
             self.console.append_text(f"\n✗ Exited with code {code}.\n")
 
-    def _edit_file(self):
-        commands.ensure_file()
-        path = commands.COMMANDS_FILE
+    def _edit_list(self):
+        """Behind the passcode: open this Mac's additions file.
+
+        The shared list lives in the app and can't be written here, which is the
+        point — a command everyone gets should come from the repo and a release,
+        not from whoever happened to open this dialog.
+        """
+        code, said_ok = QInputDialog.getText(
+            self, "Admin passcode",
+            "Editing the command list needs the admin passcode:",
+            QLineEdit.Password)
+        if not said_ok:
+            return
+        if not commands.check_code(code):
+            QMessageBox.warning(self, APP_TITLE, "That isn't the passcode.")
+            return
+
+        commands.ensure_local_file()
+        path = commands.LOCAL_FILE
         try:
             if sys.platform == "darwin":
                 subprocess.Popen(["open", "-t", path])
@@ -206,5 +296,9 @@ class CommandsPage(QWidget):
             reveal(path)
         QMessageBox.information(
             self, APP_TITLE,
-            f"Opened {path}.\n\nAdd or change commands there, then come back to this page — "
-            f"it re-reads the file each time you open it.")
+            f"Opened {path}.\n\n"
+            f"Anything you add there is for this Mac only, on top of the shared "
+            f"list. Come back to this page afterwards — it re-reads both files "
+            f"each time you open it.\n\n"
+            f"To give a command to everyone, add it to commands.json in the repo "
+            f"and cut a release. That file is what every copy of the app carries.")

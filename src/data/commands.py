@@ -1,57 +1,62 @@
 """
 The short list of commands this app is allowed to run on a device.
 
-Everything runnable lives in ~/.gl_commands.json. The app offers those and
-nothing else: there is no free-text box, so a mis-click can't invent a command.
-Editing the file is how a new one gets added, which keeps the decision in a
-reviewable place rather than in a text field.
+Two lists, read fresh every time the page opens:
+
+  the shared one   commands.json, carried inside the app. Editing that file in
+                   the repo and cutting a release is how a command reaches
+                   everyone — there is no syncing to go wrong, because the app
+                   simply reads whatever it was built with.
+
+  local additions  ~/.gl_commands.json, this Mac only. Optional, usually absent.
+                   An entry with the same id as a shared one replaces it here
+                   and nowhere else.
+
+The app offers these and nothing else. There is no free-text box, so a mis-click
+can't invent a command; adding one means editing a file, which keeps the
+decision somewhere it can be read back.
+
+Editing is behind a passcode. That is a guard rail against a wrong click, not a
+security boundary: the code is a constant in this file, so anyone who can open
+the app bundle can read it. It exists to make editing deliberate.
 """
 
-import json, os
+import json, os, sys
 
 from data import scripts
 
-COMMANDS_FILE = os.path.join(scripts.LOG_ROOT, ".gl_commands.json")
+SHARED_NAME = "commands.json"
+LOCAL_FILE = os.path.join(scripts.LOG_ROOT, ".gl_commands.json")
 
-# Seeded on first run. Shipped as a starting point, not a fixed list — the file
-# is yours to edit, and the app re-reads it every time the page is opened.
-DEFAULTS = [
-    {
-        "id": "remove-unrecoverable-flag",
-        "label": "Remove Unrecoverable Flag",
-        "description": "Clears conductor's recovery state, so the instrument stops "
-                       "reporting itself as unrecoverable.",
-        "command": 'db psql -c "delete from conductor.recovery_state;"',
-        "danger": True,
-        "hosts": [],
-    },
-    {
-        "id": "conductor-status",
-        "label": "Conductor status",
-        "description": "Is conductor running, and since when?",
-        "command": "systemctl status conductor-integrated.service --no-pager",
-        "danger": False,
-        "hosts": [],
-    },
-    {
-        "id": "disk-free",
-        "label": "Disk space",
-        "description": "How full the device's disk is.",
-        "command": "df -h /",
-        "danger": False,
-        "hosts": [],
-    },
-]
+# Not a secret: see the note at the top of this file.
+ADMIN_CODE = "admin"
+
+
+def check_code(entered):
+    return (entered or "").strip().lower() == ADMIN_CODE
+
+
+def shared_path():
+    """The shared list inside the app, or in the repo when run from source."""
+    roots = [getattr(sys, "_MEIPASS", ""),
+             os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "..", ".."))]
+    for root in roots:
+        path = os.path.join(root, SHARED_NAME)
+        if root and os.path.exists(path):
+            return path
+    return ""
 
 
 class Command:
-    def __init__(self, rec):
+    def __init__(self, rec, shared=True):
         self.id          = str(rec.get("id") or rec.get("label") or "")
         self.label       = str(rec.get("label") or self.id)
         self.description = str(rec.get("description") or "")
         self.command     = str(rec.get("command") or "")
         self.danger      = bool(rec.get("danger"))
         self.hosts       = [str(h) for h in rec.get("hosts") or []]
+        self.shared      = shared          # from the app, or added on this Mac
 
     def allowed_on(self, host):
         """An empty host list means every device; otherwise only the ones named."""
@@ -63,49 +68,118 @@ class Command:
     def argv(self, host):
         """ssh <target> <command> — one argv entry for the command, so the remote
         shell sees it exactly as written rather than re-split on spaces."""
-        return ["ssh", scripts.ssh_target(host), self.command]
+        return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                scripts.ssh_target(host), self.command]
 
     def pretty(self, host):
         return f"ssh {scripts.ssh_target(host)} {self.command!r}"
 
 
-def ensure_file():
-    """Write the starter file the first time, so the page is never empty."""
-    if os.path.exists(COMMANDS_FILE):
-        return
+def _read(path):
+    """(records, error) from one command file. A missing file is not an error."""
+    if not path or not os.path.exists(path):
+        return [], ""
     try:
-        with open(COMMANDS_FILE, "w") as fh:
-            json.dump({"v": 1, "commands": DEFAULTS}, fh, indent=2)
+        with open(path) as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        return [], f"Can't read {path}: {exc}"
+    except ValueError as exc:
+        return [], f"{os.path.basename(path)} isn't valid JSON: {exc}"
+    raw = data.get("commands") if isinstance(data, dict) else data
+    if not isinstance(raw, list):
+        return [], f'{os.path.basename(path)} should hold a "commands" list.'
+    return raw, ""
+
+
+def _fingerprint(cmd):
+    return (cmd.id, cmd.label, cmd.description, cmd.command, cmd.danger, tuple(cmd.hosts))
+
+
+def load():
+    """(commands, note). The shared list, with any local additions folded in."""
+    out, notes, skipped = [], [], 0
+    by_id = {}
+
+    for path, shared in ((shared_path(), True), (LOCAL_FILE, False)):
+        records, error = _read(path)
+        if error:
+            notes.append(error)
+            continue
+        for rec in records:
+            if not isinstance(rec, dict):
+                skipped += 1
+                continue
+            cmd = Command(rec, shared=shared)
+            if not cmd.valid():
+                skipped += 1
+                continue
+            if cmd.id in by_id:
+                existing = out[by_id[cmd.id]]
+                # A local copy that says exactly what the shared one says isn't an
+                # override of anything — usually it's the seeded file an older
+                # version left behind. Keep the shared entry, so it stays shared
+                # and goes on tracking the app.
+                if _fingerprint(existing) == _fingerprint(cmd):
+                    continue
+                out[by_id[cmd.id]] = cmd
+            else:
+                by_id[cmd.id] = len(out)
+                out.append(cmd)
+
+    if skipped:
+        notes.append(f"{skipped} entr{'y was' if skipped == 1 else 'ies were'} skipped — "
+                     f"each needs a label and a command.")
+    if not shared_path():
+        notes.append("The shared list is missing from this copy of the app.")
+    return out, "  ".join(notes)
+
+
+def local_count(commands):
+    return sum(1 for c in commands if not c.shared)
+
+
+def ensure_local_file():
+    """Create ~/.gl_commands.json with a worked example, ready to edit."""
+    if os.path.exists(LOCAL_FILE):
+        return
+    example = {
+        "_comment": [
+            "Commands for this Mac only. The shared list arrives with the app;",
+            "anything here is added on top of it, and an entry whose id matches a",
+            "shared one replaces that one here and nowhere else.",
+            "",
+            "To give a command to everyone, add it to commands.json in the repo",
+            "and cut a release instead.",
+        ],
+        "commands": [],
+    }
+    try:
+        with open(LOCAL_FILE, "w") as fh:
+            json.dump(example, fh, indent=2)
             fh.write("\n")
     except OSError:
         pass
 
 
-def load():
-    """(commands, error). A broken file gives an error to show rather than a crash."""
-    ensure_file()
+def tidy_stale_local():
+    """Drop a local file left by an older version that only held the shipped list.
+
+    Before the list was shared, every Mac got its own copy of the same three
+    commands. Leaving those behind would show them as local overrides of
+    themselves, and quietly pin them to what shipped back then.
+    """
+    records, error = _read(LOCAL_FILE)
+    if error or not records:
+        return False
+    shared_records, _ = _read(shared_path())
+    shipped = {(r.get("id"), r.get("command")) for r in shared_records
+               if isinstance(r, dict)}
+    mine = {(r.get("id"), r.get("command")) for r in records if isinstance(r, dict)}
+    if not mine or not mine <= shipped:
+        return False              # it has something of its own; leave it alone
     try:
-        with open(COMMANDS_FILE) as fh:
-            data = json.load(fh)
-    except OSError as exc:
-        return [], f"Can't read {COMMANDS_FILE}: {exc}"
-    except ValueError as exc:
-        return [], f"{COMMANDS_FILE} isn't valid JSON: {exc}"
-
-    raw = data.get("commands") if isinstance(data, dict) else data
-    if not isinstance(raw, list):
-        return [], f'{COMMANDS_FILE} should hold a "commands" list.'
-
-    out, skipped = [], 0
-    for rec in raw:
-        if not isinstance(rec, dict):
-            skipped += 1
-            continue
-        cmd = Command(rec)
-        if cmd.valid():
-            out.append(cmd)
-        else:
-            skipped += 1
-    note = f"{skipped} entr{'y' if skipped == 1 else 'ies'} skipped — each needs a label and a command." \
-        if skipped else ""
-    return out, note
+        os.replace(LOCAL_FILE, LOCAL_FILE + ".replaced-by-shared-list")
+    except OSError:
+        return False
+    return True

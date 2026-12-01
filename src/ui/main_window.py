@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
         self._updating = False
         self._snooze_until = 0.0
 
-        commands.ensure_file()
+        commands.tidy_stale_local()
         # Ask the scripts everything once, off the UI thread. Without this the
         # first switch to Fetch, Live or Commands pays ~200ms of subprocess time.
         self._run(scripts.warm, lambda _: None, pool=self.net_pool)

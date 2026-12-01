@@ -1,0 +1,39 @@
+{
+  "v": 1,
+  "_comment": [
+    "The shared command list. This file ships inside the app, so editing it here",
+    "and cutting a release is how a new command reaches everyone.",
+    "",
+    "Each entry needs a label and a command; the rest is optional.",
+    "  id          stable name, so a local override can point at this entry",
+    "  danger      true for anything that changes state on the device. The app",
+    "              makes the confirmation harder and colours the button red.",
+    "  hosts       limit it to these devices; empty or missing means all of them"
+  ],
+  "commands": [
+    {
+      "id": "remove-unrecoverable-flag",
+      "label": "Remove Unrecoverable Flag",
+      "description": "Clears conductor's recovery state, so the instrument stops reporting itself as unrecoverable.",
+      "command": "db psql -c \"delete from conductor.recovery_state;\"",
+      "danger": true,
+      "hosts": []
+    },
+    {
+      "id": "conductor-status",
+      "label": "Conductor status",
+      "description": "Is conductor running, and since when?",
+      "command": "systemctl status conductor-integrated.service --no-pager",
+      "danger": false,
+      "hosts": []
+    },
+    {
+      "id": "disk-free",
+      "label": "Disk space",
+      "description": "How full the device's disk is.",
+      "command": "df -h /",
+      "danger": false,
+      "hosts": []
+    }
+  ]
+}

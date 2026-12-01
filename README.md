@@ -230,9 +230,25 @@ a confirmation before anything happens. It ships with:
 | Disk space | `df -h /` |
 
 There is deliberately **no box to type a command into**. The only way to add one
-is to edit `~/.gl_commands.json`, which keeps a new command a decision someone
-made on purpose, in a file you can read, rather than something a stray click can
-produce. See [Configuration](#configuration).
+is to edit a file, which keeps a new command a decision someone made on purpose,
+somewhere it can be read back, rather than something a stray click can produce.
+
+The list **ships inside the app**, so editing `commands.json` in this repo and
+cutting a release is how a command reaches everyone — there is nothing to sync.
+Editing from inside the app needs the admin passcode (`admin` for now), and what
+it opens is `~/.gl_commands.json`: additions for that one Mac, layered on top of
+the shared list. An entry there with the same `id` as a shared one replaces it
+locally and nowhere else.
+
+> The passcode is a guard rail, not a lock. It is a constant in the source, so
+> anyone who can open the app bundle can read it. It is there to make editing
+> deliberate, not to keep anyone out.
+
+Anything marked `danger` gets a confirmation you can't click through by reflex:
+a dialog naming the device, showing the exact line that will be sent, with a box
+to tick before the button comes alive. Return cancels.
+
+See [Configuration](#configuration).
 
 ---
 
@@ -475,9 +491,9 @@ Service types themselves live in `services_for()` in the same file, and the
 menu asks the script for them at runtime — so adding a type there makes it show
 up in the menu with no second edit.
 
-**`~/.gl_commands.json`** — what the window's Commands page is allowed to run.
-Created with three entries the first time the app opens. The page re-reads it
-every time you open it, so there is no restart after an edit.
+**`commands.json`** (in this repo, and carried inside the app) — the shared
+list, the one everyone gets. Add a command here and cut a release. The page
+re-reads it every time you open it, so there is no restart after an edit.
 
 ```json
 {
@@ -495,10 +511,16 @@ every time you open it, so there is no restart after an edit.
 }
 ```
 
-`danger: true` colours the button red and adds a line to the confirmation
-saying there is no undo. `hosts` limits a command to the devices listed —
-leave it empty for all of them. An entry without a `label` and a `command` is
-skipped, and the page says how many it skipped rather than failing quietly.
+`danger: true` colours the button red and swaps the confirmation for the
+tick-box dialog. `hosts` limits a command to the devices listed — leave it empty
+for all of them. An entry without a `label` and a `command` is skipped, and the
+page says how many it skipped rather than failing quietly.
+
+**`~/.gl_commands.json`** — additions for this Mac only, on top of the shared
+list. Usually absent. **Edit the list…** opens it once you give the passcode. A
+copy of a shared entry that says exactly the same thing is ignored rather than
+counted as an override, so a seeded file left by an older version doesn't pin
+you to what shipped back then.
 
 **`~/.gl_history.jsonl`** — one line per fetch, written by `gl` itself, so runs
 made in a terminal show up in the window too. `glj` appends a line noting which
