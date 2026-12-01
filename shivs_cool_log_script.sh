@@ -98,7 +98,7 @@ archive_dir() {
   find "$d" -depth -type d -empty -delete
 }
 
-# Every fetch appends one line here, so The Loremaster shows runs made from
+# Every fetch appends one line here, so The Lore Keeper shows runs made from
 # a terminal too -- and so "the last 10 minutes" is remembered as the two
 # timestamps it actually meant, which is what makes re-downloading it later work.
 HISTORY_FILE="$HOME/.gl_history.jsonl"

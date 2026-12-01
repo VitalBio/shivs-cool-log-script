@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
-from data import commands, scripts
+from data import commands, config, scripts
 from ui.common import Card, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
 from ui.theme import AMBER, BORDER, INK, MUTED, SUBTLE
@@ -167,6 +167,7 @@ class CommandsPage(QWidget):
 
         host = self.host.currentData()
         cmds, note = commands.load()
+        commands.mark_new(cmds, self.win.cfg)
         allowed = [c for c in cmds if c.allowed_on(host)] if host else cmds
         local = commands.local_count(allowed)
         if host:
@@ -199,6 +200,10 @@ class CommandsPage(QWidget):
             head.addWidget(pill("changes data", "bad"))
         if not cmd.shared:
             head.addWidget(pill("this Mac only", "neutral"))
+        if cmd.is_new:
+            new = pill("new", "info")
+            new.setToolTip("Added or changed since you last looked at this page.")
+            head.addWidget(new)
         head.addStretch(1)
         run = QPushButton("Run")
         run.setObjectName("danger" if cmd.danger else "primary")
@@ -219,6 +224,13 @@ class CommandsPage(QWidget):
         line.setStyleSheet(line.styleSheet() + "background:#F4F2EC; border-radius:6px; padding:7px 9px;")
         card.body.addWidget(line)
         return card
+
+    def hideEvent(self, event):
+        """Leaving the page counts as having seen it, so the badges clear next time."""
+        cmds, _ = commands.load()
+        if commands.mark_seen(cmds, self.win.cfg):
+            config.save(self.win.cfg)
+        super().hideEvent(event)
 
     # ── running one ───────────────────────────────────────────────────────────
 

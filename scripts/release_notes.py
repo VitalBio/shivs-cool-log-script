@@ -11,7 +11,7 @@ INSTALL = """
 
 ## Updating
 
-Open The Loremaster and click **⬆ Update** in the sidebar, or wait — it checks on
+Open The Lore Keeper and click **⬆ Update** in the sidebar, or wait — it checks on
 launch and every hour, downloads in the background, and asks before installing.
 
 Not on it yet, or updating the terminal commands too:

@@ -2,7 +2,7 @@
 
 ## Updating
 
-**If you have The Loremaster**, it does this for you: it checks on launch
+**If you have The Lore Keeper**, it does this for you: it checks on launch
 and every hour, downloads a new version in the background, and asks before
 installing. The ⬆ button in the sidebar installs a waiting one straight away.
 It also notices when the `gl` / `glm` / `glj` in your home folder are older than
@@ -49,11 +49,11 @@ glm                    # pick device / services / timeframe from a menu
 glj PROD-1234          # attach the last pull to a Jira ticket
 ```
 
-**The Loremaster** is the same thing in a window: device and time pickers, a history
+**The Lore Keeper** is the same thing in a window: device and time pickers, a history
 of every pull you've ever made with the ticket it went to, a live tail, and a
 short list of commands you can send to a device. It runs these same scripts, so
 whichever you use, the other still works. See
-[The Loremaster](#the-loremaster).
+[The Lore Keeper](#the-lore-keeper).
 
 ---
 
@@ -61,7 +61,7 @@ whichever you use, the other still works. See
 
 The commands work on **macOS** and on **Windows** under Git Bash, and take
 about two minutes either way. Steps 2 and 3 are identical on both; only step 1
-differs. The Loremaster is macOS-only for now — on Windows the installer
+differs. The Lore Keeper is macOS-only for now — on Windows the installer
 skips it and everything else is the same.
 
 ### 1. Install the prerequisites
@@ -99,7 +99,7 @@ cd shivs-cool-log-script
 bash install.sh
 ```
 
-On macOS the installer asks whether to build The Loremaster as well. The
+On macOS the installer asks whether to build The Lore Keeper as well. The
 first build downloads PyQt5 and takes a couple of minutes; after that it is
 quick. Say no and you get exactly the commands and nothing else — pass
 `--no-app` to skip the question, or `--with-app` to answer yes up front.
@@ -150,7 +150,7 @@ That's it. `glm` should now open the menu.
 
 ---
 
-## The Loremaster
+## The Lore Keeper
 
 macOS only. Open it from Spotlight after the installer has built it, or build it
 yourself at any time:
@@ -226,8 +226,8 @@ a confirmation before anything happens. It ships with:
 | | |
 |---|---|
 | Remove Unrecoverable Flag | `db psql -c "delete from conductor.recovery_state;"` |
+| Restart Conductor | `sudo systemctl restart conductor-integrated.service` |
 | Conductor status | `systemctl status conductor-integrated.service --no-pager` |
-| Disk space | `df -h /` |
 
 There is deliberately **no box to type a command into**. The only way to add one
 is to edit a file, which keeps a new command a decision someone made on purpose,
@@ -247,6 +247,10 @@ locally and nowhere else.
 Anything marked `danger` gets a confirmation you can't click through by reflex:
 a dialog naming the device, showing the exact line that will be sent, with a box
 to tick before the button comes alive. Return cancels.
+
+A command that was added or changed since you last opened the page carries a
+**new** tag until you've looked at it. Nothing to click — it just means a button
+that can change a lab device never turns up completely unannounced.
 
 See [Configuration](#configuration).
 

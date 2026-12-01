@@ -28,11 +28,11 @@
       "hosts": []
     },
     {
-      "id": "disk-free",
-      "label": "Disk space",
-      "description": "How full the device's disk is.",
-      "command": "df -h /",
-      "danger": false,
+      "id": "restart-conductor",
+      "label": "Restart Conductor",
+      "description": "Stops and starts conductor-integrated.service. The instrument is unavailable for a few seconds and anything mid-run is lost.",
+      "command": "sudo systemctl restart conductor-integrated.service",
+      "danger": true,
       "hosts": []
     }
   ]

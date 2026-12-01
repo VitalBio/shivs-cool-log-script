@@ -141,7 +141,7 @@ remember_host() {
 }
 
 # The device list, most recently pulled first -- the same order this menu shows.
-# The Loremaster asks for it here so both front ends offer the same devices.
+# The Lore Keeper asks for it here so both front ends offer the same devices.
 case "${1:-}" in
   --list-hosts) sorted_hosts; exit 0 ;;
 esac

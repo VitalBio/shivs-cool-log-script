@@ -8,7 +8,7 @@ doesn't add another dotfile next to the ones the shell scripts own.
 
 import json, os, sys
 
-APP_FOLDER = "Loremaster"
+APP_FOLDER = "LoreKeeper"
 
 
 def _data_dir():

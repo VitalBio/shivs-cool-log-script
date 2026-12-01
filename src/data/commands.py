@@ -21,7 +21,7 @@ security boundary: the code is a constant in this file, so anyone who can open
 the app bundle can read it. It exists to make editing deliberate.
 """
 
-import json, os, sys
+import hashlib, json, os, sys
 
 from data import scripts
 
@@ -57,6 +57,7 @@ class Command:
         self.danger      = bool(rec.get("danger"))
         self.hosts       = [str(h) for h in rec.get("hosts") or []]
         self.shared      = shared          # from the app, or added on this Mac
+        self.is_new      = False           # set by mark_new(), for the badge
 
     def allowed_on(self, host):
         """An empty host list means every device; otherwise only the ones named."""
@@ -94,6 +95,11 @@ def _read(path):
 
 def _fingerprint(cmd):
     return (cmd.id, cmd.label, cmd.description, cmd.command, cmd.danger, tuple(cmd.hosts))
+
+
+def _digest(cmd):
+    """A short hash of everything that matters, for spotting a changed command."""
+    return hashlib.sha256(repr(_fingerprint(cmd)).encode()).hexdigest()[:16]
 
 
 def load():
@@ -137,6 +143,39 @@ def load():
 
 def local_count(commands):
     return sum(1 for c in commands if not c.shared)
+
+
+# ── what has this Mac seen before ────────────────────────────────────────────
+#
+# The list can change without anyone here doing anything -- an app update now,
+# and a live source later. Picking up a new button silently is the point, but
+# picking up a *destructive* one without ever noticing is not, so a command this
+# Mac hasn't seen before is marked until it has been looked at once.
+
+SEEN_KEY = "commands_seen"
+
+
+def mark_new(commands, cfg):
+    """Set .is_new on anything added or changed since this Mac last looked.
+
+    The first run marks nothing: everything is new then, and a page of "new"
+    badges says less than none at all.
+    """
+    seen = cfg.get(SEEN_KEY)
+    first_time = not isinstance(seen, dict)
+    for cmd in commands:
+        cmd.is_new = False if first_time else seen.get(cmd.id) != _digest(cmd)
+    return commands
+
+
+def mark_seen(commands, cfg):
+    """Remember the list as it stands now. Returns True if that changed anything."""
+    seen = cfg.get(SEEN_KEY)
+    fresh = {c.id: _digest(c) for c in commands}
+    if isinstance(seen, dict) and seen == fresh:
+        return False
+    cfg[SEEN_KEY] = fresh
+    return True
 
 
 def ensure_local_file():

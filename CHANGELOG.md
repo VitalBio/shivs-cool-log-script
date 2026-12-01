@@ -2,11 +2,11 @@
 
 ## v3.0.0
 
-**The Loremaster** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a
+**The Lore Keeper** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a
 terminal are unchanged; the window runs those same scripts, so the two can't
 drift apart.
 
-### New: the The Loremaster app
+### New: the The Lore Keeper app
 
 - **Fetch** — device, services and time range on one screen instead of four
   questions in a row. Picking a device fills in the services it normally uses,
@@ -21,8 +21,8 @@ drift apart.
   inside the app (`commands.json`), so editing it in the repo and cutting a
   release changes it for everyone; there is nothing to sync. It comes with
   *Remove Unrecoverable Flag*
-  (`db psql -c "delete from conductor.recovery_state;"`), conductor status and
-  disk space.
+  (`db psql -c "delete from conductor.recovery_state;"`), *Restart Conductor*
+  and *Conductor status*.
 
   Editing from inside the app needs the admin passcode (`admin` for now) and
   opens `~/.gl_commands.json` — additions for that Mac alone, layered on top.
@@ -32,6 +32,12 @@ drift apart.
   There is no free-text box. Anything marked `danger` gets a dialog naming the
   device and showing the exact line to be sent, with a box to tick before the
   button works; Return cancels.
+
+  A command added or changed since that Mac last opened the page carries a
+  **new** tag until it has been looked at. The list can change without anyone
+  doing anything, and quietly gaining a destructive button is worth noticing
+  even when gaining it silently is the point. The first run marks nothing —
+  everything is new then, and a page of badges says less than none at all.
 - **Settings** — where everything lives, what still needs setting up, and an
   update check.
 
@@ -54,14 +60,14 @@ works out each old run's window from the timestamps inside the log files.
 
 ### Updating itself
 
-The same arrangement as Test Tracker and Qave Inventory: The Loremaster checks on
+The same arrangement as Test Tracker and Qave Inventory: The Lore Keeper checks on
 launch and every hour, downloads a new version in the background, and then asks.
 **Ask me later** holds it off for four hours. It never installs on its own, and
 never while a fetch, an upload or another dialog is open. The ⬆ button in the
 sidebar installs it sooner; the toggle in Settings turns the whole thing off.
 
 Releases are now built by GitHub Actions on a tag (`.github/workflows/release.yml`)
-and the `Loremaster-mac.zip` it attaches is what the app downloads. The workflow
+and the `Lore-Keeper-mac.zip` it attaches is what the app downloads. The workflow
 refuses to build if the tag and `APP_VERSION` disagree.
 
 Because this repo is private, that download needs a token. Three places are

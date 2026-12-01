@@ -70,13 +70,13 @@ release saying what happened rather than trying to make it look like it didn't.
 ## The app (since v3.0.0)
 
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which builds the
-app on a macOS runner, attaches `Loremaster-mac.zip` to the release, and uses the
+app on a macOS runner, attaches `Lore-Keeper-mac.zip` to the release, and uses the
 matching CHANGELOG section as the notes. The job fails fast if the tag and
 `APP_VERSION` disagree, so a mismatch can't ship.
 
 **That zip is what every installed copy downloads.** A release published without
 it leaves everyone on the version they already have, and the app will say the
-release has no `Loremaster-mac.zip` attached. If the workflow fails, re-run it
+release has no `Lore-Keeper-mac.zip` attached. If the workflow fails, re-run it
 rather than publishing the release by hand.
 
 Private-repo macOS runner minutes bill at 10×, so a release costs roughly 50
