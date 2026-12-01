@@ -10,8 +10,8 @@ at the command rather than offering to collect it.
 import os
 
 from PyQt5.QtWidgets import (
-    QApplication, QGridLayout, QHBoxLayout, QMessageBox, QPushButton, QVBoxLayout,
-    QWidget)
+    QApplication, QCheckBox, QGridLayout, QHBoxLayout, QMessageBox, QPushButton,
+    QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE, APP_VERSION, INSTALL_CMD, REPO
@@ -84,12 +84,20 @@ class SettingsPage(QWidget):
 
     def _about_card(self):
         card = Card(f"{APP_TITLE} {APP_VERSION}", REPO)
+
+        self.auto = QCheckBox("Keep this app up to date")
+        self.auto.setToolTip("Checks on launch and every hour. A new version downloads "
+                             "in the background, then a pop-up asks before installing it — "
+                             "it never swaps itself in while you're working.")
+        self.auto.toggled.connect(self.win.set_auto_update)
+        card.body.addWidget(self.auto)
+
         row = QHBoxLayout()
         row.setSpacing(10)
         self.update_note = small("", MUTED, 12)
         self.update_note.setWordWrap(True)
         row.addWidget(self.update_note, 1)
-        check = QPushButton("Check for updates")
+        check = QPushButton("Check now")
         check.clicked.connect(lambda: self.win.check_for_update(manual=True))
         row.addWidget(check)
         copy_install = QPushButton("Copy install command")
@@ -126,6 +134,9 @@ class SettingsPage(QWidget):
         ])
         n = len(self.win.runs)
         self.backfill_note.setText(f"{n} run{'s' if n != 1 else ''} recorded.")
+        self.auto.blockSignals(True)
+        self.auto.setChecked(self.win.auto_update())
+        self.auto.blockSignals(False)
         self.header.set_sub(f"Logs are saved under {scripts.LOG_ROOT}")
 
     def _rows(self, grid, items, show_missing=False):

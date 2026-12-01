@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."                 # the repo root
 
+# The app carries the three shell scripts so it can offer to refresh the copies
+# in your home folder. An app update that left those behind would be worse than
+# no update at all: the window would be new and the thing it runs would be old.
+
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt pyinstaller
@@ -16,6 +20,9 @@ cd "$(dirname "$0")/.."                 # the repo root
     --osx-bundle-identifier com.vitalbio.lab-logs \
     --add-data "$PWD/assets/icon.png:assets" \
     --add-data "$PWD/CHANGELOG.md:." \
+    --add-data "$PWD/shivs_cool_log_script.sh:scripts" \
+    --add-data "$PWD/shivs_log_menu.sh:scripts" \
+    --add-data "$PWD/shivs_jira_upload.sh:scripts" \
     --paths src \
     --specpath build \
     src/lab_logs.py

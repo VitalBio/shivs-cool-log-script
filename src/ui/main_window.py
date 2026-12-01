@@ -3,14 +3,16 @@ The main window: the sidebar, the pages, and the few things they all share —
 the history they read from, the status line, Jira uploads, and update checks.
 """
 
+import time
 
 from PyQt5.QtWidgets import (
-    QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget)
-from PyQt5.QtCore import QThreadPool, QTimer
+    QApplication, QDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QStackedWidget, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QByteArray, QThreadPool, QTimer
 
 from app_info import APP_TITLE, APP_VERSION, INSTALL_CMD
-from data import commands, history, scripts
-from ui import updates
+from data import commands, config, history, scripts
+from ui import updates as ota
 from ui.commands_page import CommandsPage
 from ui.common import Task
 from ui.fetch_page import FetchPage
@@ -56,23 +58,41 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1080, 700)
 
         self.runs = []
+        self.cfg = config.load()
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
+        self.net_pool = QThreadPool(self)          # update checks, off the history queue
         self._tasks = set()
-        self.latest_tag = ""
         self.jira = ProcRunner(self)
         self._jira_pending = None
+
+        # Update state: what the last check found, what has been downloaded and is
+        # waiting, and whether a pop-up is on screen or snoozed.
+        self.latest_tag, self.latest_notes, self.latest_asset = "", "", ""
+        self._staged = None                        # (tag, unpacked .app, notes)
+        self._asking = False
+        self._updating = False
+        self._snooze_until = 0.0
 
         commands.ensure_file()
         self._build_ui()
         self.reload_history()
-        self.show_page("fetch")
+        ota.tidy_after_update()                    # clear up after an interrupted swap
+        self._resume_after_update()
 
         if not self.runs:
             # First run on a Mac that has been pulling logs for months: pick those up
             # so History isn't empty and pretending nothing ever happened.
             QTimer.singleShot(300, self._first_backfill)
+
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(lambda: self.check_for_update(manual=False))
+        self.update_timer.start(3600 * 1000)       # hourly, like the other two apps
+        self.ota_timer = QTimer(self)              # re-ask after "Ask me later"
+        self.ota_timer.timeout.connect(self._offer_update)
+        self.ota_timer.start(5 * 60 * 1000)
         QTimer.singleShot(1200, lambda: self.check_for_update(manual=False))
+        QTimer.singleShot(700, self._offer_script_refresh)
 
         missing = scripts.missing()
         if missing:
@@ -94,7 +114,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar = Sidebar()
         self.sidebar.navigate.connect(self.show_page)
-        self.sidebar.install_update.connect(self._install_update)
+        self.sidebar.install_update.connect(lambda: self._offer_update(force=True))
         row.addWidget(self.sidebar)
 
         self.content = QWidget()
@@ -111,6 +131,13 @@ class MainWindow(QMainWindow):
         for key in self.PAGES:
             self.stack.addWidget(self.pages[key])
         self.toast = Toast(self.content)
+
+    def current_page(self):
+        current = self.stack.currentWidget()
+        for key, page in self.pages.items():
+            if page is current:
+                return key
+        return "fetch"
 
     def show_page(self, key):
         self.sidebar.select(key)
@@ -152,20 +179,22 @@ class MainWindow(QMainWindow):
 
         self._run(work, done)
 
-    def _run(self, fn, on_done):
+    def _run(self, fn, on_done, on_error=None, pool=None):
         task = Task(fn)
 
         def finished(result):
             self._tasks.discard(task)
             on_done(result)
 
-        def failed(_exc):
+        def failed(exc):
             self._tasks.discard(task)
+            if on_error:
+                on_error(exc)
 
         task.signals.done.connect(finished)
         task.signals.failed.connect(failed)
         self._tasks.add(task)
-        self.pool.start(task)
+        (pool or self.pool).start(task)
 
     def set_busy(self, busy, note=""):
         if busy:
@@ -214,56 +243,194 @@ class MainWindow(QMainWindow):
             self.set_busy(False, f"Couldn't attach to {ticket} — see the output.")
 
     # ── updates ───────────────────────────────────────────────────────────────
+    #
+    # The same shape as Test Tracker and Qave Inventory: check on launch and
+    # hourly, download in the background, then ask. Nothing is ever installed
+    # without someone pressing the button.
+
+    def auto_update(self):
+        return bool(self.cfg.get("auto_update", True))
+
+    def set_auto_update(self, on):
+        self.cfg["auto_update"] = bool(on)
+        config.save(self.cfg)
+        if on:
+            self.check_for_update(manual=False)
 
     def check_for_update(self, manual=False):
         settings = self.pages["settings"]
         if manual:
             settings.set_update_note("Checking…")
+        elif not self.auto_update():
+            return
 
         def done(result):
-            tag, notes, error = result
-            self.latest_tag = tag
+            tag, notes, asset, error = result
+            self.latest_tag, self.latest_notes, self.latest_asset = tag, notes, asset
             if error:
-                settings.set_update_note(error if manual or updates.gh_available()
-                                         else "Can't check for updates on this Mac.")
-                return
-            if updates.is_newer(tag):
-                self.sidebar.show_update(tag)
-                settings.set_update_note(f"{tag} is available — you have v{APP_VERSION}.")
+                settings.set_update_note(error)
                 if manual:
-                    self._offer_update(tag, notes)
-            else:
+                    QMessageBox.information(self, APP_TITLE, error)
+                return
+            if not ota.is_newer(tag):
                 self.sidebar.show_update("")
-                if tag and updates.version_newer(APP_VERSION, tag):
+                if tag and ota.version_newer(APP_VERSION, tag):
                     # A build from a branch that hasn't been tagged yet.
                     settings.set_update_note(
                         f"This is v{APP_VERSION}; the latest published release is {tag}.")
                 else:
-                    settings.set_update_note(f"Up to date — {tag or 'v' + APP_VERSION} is the latest.")
+                    settings.set_update_note(
+                        f"Up to date — {tag or 'v' + APP_VERSION} is the latest.")
+                return
 
-        self._run(updates.latest_release, done)
+            self.sidebar.show_update(tag)
+            settings.set_update_note(f"{tag} is available — you have v{APP_VERSION}.")
+            if not ota.can_update_itself():
+                # Run from source, or installed where this user can't write.
+                if manual:
+                    self._install_update()
+                return
+            self._download(tag, asset, manual)
 
-    def _offer_update(self, tag, notes):
-        box = QMessageBox(self)
-        box.setWindowTitle(APP_TITLE)
-        box.setIcon(QMessageBox.Information)
-        box.setText(f"{tag} is available.")
-        box.setInformativeText("Updating runs the installer, which replaces the app and the "
-                               "shell scripts. Anything running now will be stopped.")
-        if notes:
-            box.setDetailedText(notes)
-        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText("Show me how")
-        if box.exec_() == QMessageBox.Ok:
-            self._install_update()
+        self._run(ota.latest_release, done, pool=self.net_pool)
+
+    def _download(self, tag, asset, manual):
+        """Fetch the new version in the background, then offer it."""
+        if self._staged and self._staged[0] == tag:
+            self._offer_update(force=manual)
+            return
+        settings = self.pages["settings"]
+        settings.set_update_note(f"Downloading {tag}…")
+
+        def done(app_path):
+            self._staged = (tag, app_path, self.latest_notes)
+            settings.set_update_note(f"{tag} is downloaded and ready to install.")
+            self._offer_update(force=manual)
+
+        def failed(exc):
+            settings.set_update_note(f"Couldn't download {tag}: {exc}")
+            if manual:
+                QMessageBox.warning(self, APP_TITLE,
+                                    f"Couldn't download {tag}.\n\n{exc}")
+                self._install_update()
+
+        self._run(lambda: ota.download_update(tag, asset), done, on_error=failed,
+                  pool=self.net_pool)
+
+    def _busy_elsewhere(self):
+        """Is this a bad moment to put a dialog on screen?"""
+        if QApplication.activeModalWidget() is not None:
+            return True
+        for page in self.pages.values():
+            runner = getattr(page, "runner", None)
+            if runner is not None and runner.running():
+                return True
+        return self.jira.running()
+
+    def _offer_update(self, force=False):
+        """Show the pop-up, unless now is a bad moment or they asked to be left alone."""
+        if self._asking or self._updating:
+            return
+        if not self._staged:
+            if force:                       # the ⬆ button with nothing downloaded yet
+                self.check_for_update(manual=True)
+            return
+        if not force:
+            if not self.auto_update():
+                return
+            if time.time() < self._snooze_until or self._busy_elsewhere():
+                return
+
+        tag, _, notes = self._staged
+        self._asking = True
+        try:
+            answer = ota.UpdateOfferDialog(self, tag, notes).exec_()
+        finally:
+            self._asking = False
+        if answer == QDialog.Accepted:
+            self._apply_staged()
+        else:
+            self._snooze_until = time.time() + ota.LATER_HOURS * 3600
+            self.set_busy(False, f"{tag} will be offered again in {ota.LATER_HOURS} hours — "
+                                 f"the ⬆ button installs it sooner.")
+
+    def _apply_staged(self):
+        """Remember where we are, start the swap, and quit so it can happen."""
+        if not self._staged or self._updating:
+            return
+        self._updating = True
+        tag, new_app, _ = self._staged
+        for page in self.pages.values():            # don't leave an ssh behind
+            runner = getattr(page, "runner", None)
+            if runner is not None:
+                runner.stop()
+        self.jira.stop()
+        self.cfg["resume"] = {"geometry": bytes(self.saveGeometry().toBase64()).decode(),
+                              "page": self.current_page(),
+                              "from": APP_VERSION}
+        config.save(self.cfg)
+        ota.apply_update(new_app, relaunch=True)
+        self.set_busy(True, f"Updating to {tag}… it reopens by itself.")
+        QTimer.singleShot(300, QApplication.quit)
+
+    def _resume_after_update(self):
+        """After an update, reopen at the same size, place and page."""
+        resume = self.cfg.pop("resume", None)
+        if not resume:
+            self.show_page("fetch")
+            return
+        config.save(self.cfg)
+        if resume.get("geometry"):
+            self.restoreGeometry(QByteArray.fromBase64(resume["geometry"].encode()))
+        self.show_page(resume["page"] if resume.get("page") in self.pages else "fetch")
+        came_from = resume.get("from")
+        if came_from and came_from != APP_VERSION:
+            QTimer.singleShot(400, lambda: self.set_busy(
+                False, f"Updated from v{came_from} to v{APP_VERSION}."))
 
     def _install_update(self):
-        """The installer wants a terminal, so hand over the command rather than
-        half-running it from here and leaving the app in two states at once."""
-        from PyQt5.QtWidgets import QApplication
+        """For a copy that can't replace itself — run from source, or sitting in a
+        folder this user can't write to. Hand over the command rather than half-doing it."""
         QApplication.clipboard().setText(INSTALL_CMD)
         QMessageBox.information(
             self, APP_TITLE,
-            "The install command is on your clipboard. Paste it into a Terminal window:\n\n"
+            "This copy can't replace itself, so the install command is on your "
+            "clipboard instead. Paste it into a Terminal window:\n\n"
             f"    {INSTALL_CMD}\n\n"
             "It updates the shell scripts and this app together.")
+
+    # ── the shell scripts underneath ──────────────────────────────────────────
+
+    def _offer_script_refresh(self):
+        """The app carries the scripts it expects; offer to put them in place.
+
+        Worth asking rather than just doing: those copies are files people are
+        told they can edit, and replacing one silently would throw that away.
+        """
+        stale = scripts.stale()
+        if not stale or self._updating:
+            return
+        lines = "\n".join(f"    {name}      {old} → {new}" for name, old, new in stale)
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_TITLE)
+        box.setIcon(QMessageBox.Question)
+        box.setText("The commands in your home folder are older than this app.")
+        box.setInformativeText(
+            f"{APP_TITLE} runs these, so until they are updated some of what this "
+            f"window shows won't work — History only fills up once the new gl is "
+            f"writing to it.\n\n{lines}\n\n"
+            "Your lab account name is kept, and the old copies are backed up "
+            "next to them.")
+        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
+        box.button(QMessageBox.Ok).setText("Update them")
+        box.button(QMessageBox.Cancel).setText("Not now")
+        box.setDefaultButton(QMessageBox.Ok)
+        if box.exec_() != QMessageBox.Ok:
+            return
+        updated, error = scripts.refresh_from_bundle()
+        if error:
+            QMessageBox.warning(self, APP_TITLE, error)
+        if updated:
+            self.set_busy(False, f"Updated {', '.join(updated)}. Open a new terminal "
+                                 f"for gl and glm to pick it up.")
+            self.show_page(self.current_page())      # re-read hosts, types, defaults

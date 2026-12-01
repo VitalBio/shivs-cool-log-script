@@ -1,10 +1,17 @@
 # shivs-cool-log-script
 
-## Updating — run both commands
+## Updating
 
-Already set up? This is how you get the latest version. **Both steps are
-required.** `git pull` on its own updates this folder but not the scripts you
-actually run, so you'd stay on the old version with no warning.
+**If you have the Lab Logs window**, it does this for you: it checks on launch
+and every hour, downloads a new version in the background, and asks before
+installing. The ⬆ button in the sidebar installs a waiting one straight away.
+It also notices when the `gl` / `glm` / `glj` in your home folder are older than
+the app and offers to replace them, keeping your lab account name and backing up
+what was there.
+
+**From the terminal**, or to update both at once, run **both** commands.
+`git pull` on its own updates this folder but not the scripts you actually run,
+so you'd stay on the old version with no warning.
 
 ```bash
 cd shivs-cool-log-script && git pull && bash install.sh
@@ -193,6 +200,23 @@ runs** does it again if you copy folders in by hand.)
 
 `gl <host>` in a pane: conductor's journal as it happens, with a Stop button
 instead of Ctrl-C. Nothing is saved — use Fetch for that.
+
+### Keeping it up to date
+
+Checks on launch and hourly, downloads in the background, then asks. **Ask me
+later** holds the pop-up off for four hours. It never installs on its own, and
+never interrupts a fetch, an upload or another dialog. Settings → **Keep this
+app up to date** turns it off entirely; the ⬆ button still works.
+
+Because the repo is private, the download needs a GitHub token. The app looks in
+three places, in this order:
+
+1. `GH_TOKEN` or `GITHUB_TOKEN` in your environment
+2. the GitHub CLI (`gh auth token`), if you have it
+3. git's credential helper — the token you used to clone this repo
+
+You almost certainly have (3) already, so there's nothing to set up. If Settings
+says it can't read the releases, `gh auth login` in a terminal is the fix.
 
 ### Commands
 

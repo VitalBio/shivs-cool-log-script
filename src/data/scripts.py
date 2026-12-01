@@ -7,7 +7,7 @@ Nothing here re-implements their logic, so the app and the terminal can never
 disagree about what a device type means.
 """
 
-import os, re, shlex, subprocess
+import datetime, os, re, shlex, shutil, subprocess, sys
 
 LOG_ROOT = os.path.expanduser("~")
 ARCHIVE_DIR = "OLD_LOGS"
@@ -166,3 +166,108 @@ def fetch_command(host, device_type, minutes=None, since=None, until=None, nickn
 def follow_command(host):
     """`gl <host>` — stream conductor's journal, saving nothing."""
     return [fetch_script(), host], f"gl {host}"
+
+
+# ── keeping the shell scripts current ────────────────────────────────────────
+#
+# The app is only a window; the scripts in your home folder are what actually
+# runs. An app update that left those behind would be the worst of both worlds,
+# so the .app carries a copy of all three and offers to put them in place.
+
+_VERSION_LINE = re.compile(r"^# VERSION:\s*([0-9]+(?:\.[0-9]+)*)", re.MULTILINE)
+
+
+def bundled(name):
+    """The copy of a script carried inside the .app, or in the repo when run from source."""
+    roots = [os.path.join(getattr(sys, "_MEIPASS", ""), "scripts"),
+             os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "..", ".."))]
+    for root in roots:
+        path = os.path.join(root, name)
+        if root and os.path.exists(path):
+            return path
+    return ""
+
+
+def version_of(path):
+    """The `# VERSION: x.y.z` line as a tuple, or () when there isn't one."""
+    try:
+        with open(path) as fh:
+            head = fh.read(2048)
+    except OSError:
+        return ()
+    match = _VERSION_LINE.search(head)
+    return tuple(int(n) for n in match.group(1).split(".")) if match else ()
+
+
+def stale():
+    """[(name, installed version, bundled version)] for scripts the app ships newer.
+
+    An installed script with no version line at all counts as stale: every
+    version that has one is newer than one that doesn't.
+    """
+    out = []
+    for name in (FETCH_NAME, MENU_NAME, JIRA_NAME):
+        src = bundled(name)
+        if not src:
+            continue
+        dst = os.path.join(LOG_ROOT, name)
+        theirs, ours = version_of(dst), version_of(src)
+        if ours and ours > theirs:
+            out.append((name, ".".join(map(str, theirs)) or "none", ".".join(map(str, ours))))
+    return out
+
+
+def _ssh_user_in(path):
+    try:
+        with open(path) as fh:
+            for line in fh:
+                if line.startswith("SSH_USER="):
+                    return line.split("=", 1)[1].strip().strip('"')
+                if line.startswith("SSH_USER=\"${LOG_SSH_USER"):
+                    break
+    except OSError:
+        pass
+    return ""
+
+
+def refresh_from_bundle():
+    """Replace the home-folder scripts with the ones in the app. Keeps your lab
+    account name, and leaves a timestamped backup of whatever was there.
+
+    Returns (updated names, error message).
+    """
+    stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    updated = []
+    for name, _, _ in stale():
+        src, dst = bundled(name), os.path.join(LOG_ROOT, name)
+        if not src:
+            continue
+        keep_user = _ssh_user_in(dst) if name == FETCH_NAME else ""
+        try:
+            if os.path.exists(dst):
+                shutil.copy2(dst, f"{dst}.backup-{stamp}")
+            shutil.copy2(src, dst)
+            os.chmod(dst, 0o755)
+            if keep_user:
+                _set_ssh_user(dst, keep_user)
+        except OSError as exc:
+            return updated, f"Couldn't replace {name}: {exc}"
+        updated.append(name)
+    return updated, ""
+
+
+def _set_ssh_user(path, user):
+    """Put the lab account name back into a freshly copied script.
+
+    Only the empty default is replaced, exactly as the installer does it, so a
+    script that already names someone is left alone.
+    """
+    try:
+        with open(path) as fh:
+            text = fh.read()
+        if 'SSH_USER=""' in text:
+            with open(path, "w") as fh:
+                fh.write(text.replace('SSH_USER=""', f'SSH_USER="{user}"', 1))
+    except OSError:
+        pass

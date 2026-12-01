@@ -57,9 +57,18 @@ release saying what happened rather than trying to make it look like it didn't.
 push — `scripts/build_mac.sh` stamps it into the bundle, and Settings compares
 it against the latest release to decide whether an update exists.
 
-There is no CI build: this repo is private and people install by cloning it, so
-`bash install.sh` builds the app on their own Mac. That means a release is the
-tag and the notes, same as before — nothing to upload.
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which builds the
+app on a macOS runner, attaches `Lab-Logs-mac.zip` to the release, and uses the
+matching CHANGELOG section as the notes. The job fails fast if the tag and
+`APP_VERSION` disagree, so a mismatch can't ship.
+
+**That zip is what every installed copy downloads.** A release published without
+it leaves everyone on the version they already have, and the app will say the
+release has no `Lab-Logs-mac.zip` attached. If the workflow fails, re-run it
+rather than publishing the release by hand.
+
+Private-repo macOS runner minutes bill at 10×, so a release costs roughly 50
+billable minutes. Worth knowing before tagging ten times in an afternoon.
 
 Before tagging:
 

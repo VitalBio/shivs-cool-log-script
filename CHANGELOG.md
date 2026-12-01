@@ -42,6 +42,33 @@ works out each old run's window from the timestamps inside the log files.
   `-S -Nmin` and lets journalctl work it out on the device, so a device clock
   that disagrees with your Mac can't shift the window.
 
+### Updating itself
+
+The same arrangement as Test Tracker and Qave Inventory: Lab Logs checks on
+launch and every hour, downloads a new version in the background, and then asks.
+**Ask me later** holds it off for four hours. It never installs on its own, and
+never while a fetch, an upload or another dialog is open. The ⬆ button in the
+sidebar installs it sooner; the toggle in Settings turns the whole thing off.
+
+Releases are now built by GitHub Actions on a tag (`.github/workflows/release.yml`)
+and the `Lab-Logs-mac.zip` it attaches is what the app downloads. The workflow
+refuses to build if the tag and `APP_VERSION` disagree.
+
+Because this repo is private, that download needs a token. Three places are
+tried, in the order most likely to already be set up on a lab Mac:
+
+1. `GH_TOKEN` / `GITHUB_TOKEN` in the environment
+2. the GitHub CLI, if it's installed and signed in
+3. git's own credential helper — whatever answered when they cloned the repo
+
+Anyone who can clone the repo can read its releases, so (3) covers everyone who
+followed the setup instructions, with no new tool to install.
+
+The app also carries a copy of the three shell scripts. When the ones in your
+home folder are older than the app's, it offers to replace them, keeping your
+lab account name and backing up what was there. Without that, an app update
+would leave `gl` behind and History would quietly stop filling up.
+
 ### Installing
 
 `bash install.sh` now offers to build and install the app as well. Say no, or
