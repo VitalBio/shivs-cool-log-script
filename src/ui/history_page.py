@@ -11,12 +11,14 @@ from datetime import date
 from PyQt5.QtWidgets import (
     QCalendarWidget, QComboBox, QHBoxLayout, QMessageBox, QPushButton, QVBoxLayout,
     QWidget)
-from PyQt5.QtCore import QDate, Qt
+from PyQt5.QtCore import QDate, Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QTextCharFormat
 
+from app_info import APP_TITLE
 from data import history, scripts
-from ui.common import (Card, SortItem, hline, human_size, make_table, mono, natural,
-                       pill_cell, reset_rows, reveal, search_box, small, title, two_line_cell)
+from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
+                       TwoLineDelegate, hline, human_size, make_table, mono, natural,
+                       reset_rows, reveal, search_box, small, title)
 from ui.runner import ProcRunner
 from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
@@ -40,7 +42,14 @@ class HistoryPage(QWidget):
         root.setContentsMargins(28, 24, 28, 22)
         root.setSpacing(16)
 
-        self.search = search_box("Search device, label or ticket…", lambda _: self._fill())
+        # Rebuilding the table takes a moment with a few hundred runs in it, so
+        # typing waits for a pause rather than redrawing on every keystroke.
+        self._typing = QTimer(self)
+        self._typing.setSingleShot(True)
+        self._typing.setInterval(180)
+        self._typing.timeout.connect(self._fill)
+        self.search = search_box("Search device, label or ticket…",
+                                 lambda _: self._typing.start())
         self.header = PageHeader("History", right=(self.search,))
         root.addWidget(self.header)
 
@@ -158,6 +167,11 @@ class HistoryPage(QWidget):
         self.table = make_table(
             ["when", "device", "window", "ticket", "files"],
             widths={1: 190, 2: 185, 3: 118, 4: 100}, stretch=(2,))
+        # Painted, not built: see the delegates in ui.common.
+        self.two_line = TwoLineDelegate(self.table)
+        self.pills = PillDelegate(self.table)
+        self.table.setItemDelegateForColumn(1, self.two_line)
+        self.table.setItemDelegateForColumn(3, self.pills)
         self.table.itemSelectionChanged.connect(self._show_detail)
         card.body.addWidget(self.table)
         self.empty = small("", MUTED, 12)
@@ -259,16 +273,15 @@ class HistoryPage(QWidget):
             sub = run.type or "—"
             if run.nick:
                 sub += f"  ·  {run.nick}"
-            self.table.setCellWidget(row, 1, two_line_cell(run.host or "?", sub))
-            # The widget draws this cell; the item behind it is only there to sort,
-            # so it carries the key and no text of its own.
-            self.table.setItem(row, 1, SortItem("", key=natural(run.host)))
+            device = SortItem("", key=natural(run.host))
+            device.setData(TOP_ROLE, run.host or "?")
+            device.setData(SUB_ROLE, sub)
+            self.table.setItem(row, 1, device)
             self.table.setItem(row, 2, SortItem(detail, key=detail))
-            if run.ticket:
-                self.table.setCellWidget(row, 3, pill_cell(run.ticket, "info"))
-                self.table.setItem(row, 3, SortItem("", key=natural(run.ticket)))
-            else:
-                self.table.setItem(row, 3, SortItem("—"))
+            ticket = SortItem("—" if not run.ticket else "",
+                              key=natural(run.ticket) if run.ticket else ["\uffff"])
+            ticket.setData(PILL_ROLE, run.ticket or "")
+            self.table.setItem(row, 3, ticket)
             if run.exists():
                 files = f"{len(run.files())} · {human_size(run.size())}"
             else:
@@ -332,7 +345,7 @@ class HistoryPage(QWidget):
     def _reveal(self):
         run = self._selected()
         if run and not reveal(run.path()):
-            QMessageBox.information(self, "Lab Logs", "That folder isn't on this Mac any more.")
+            QMessageBox.information(self, APP_TITLE, "That folder isn't on this Mac any more.")
 
     def _attach(self):
         run = self._selected()
@@ -356,7 +369,7 @@ class HistoryPage(QWidget):
         device_type = run.type or scripts.default_type_for(run.host)
         if not device_type:
             QMessageBox.information(
-                self, "Lab Logs",
+                self, APP_TITLE,
                 f"This run didn't record which services it pulled, and {run.host} has no "
                 f"default set. Fetch it from the Fetch page, where you can choose.")
             return

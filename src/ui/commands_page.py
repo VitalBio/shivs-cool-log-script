@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QComboBox, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
+from app_info import APP_TITLE
 from data import commands, scripts
 from ui.common import Card, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
@@ -204,6 +205,6 @@ class CommandsPage(QWidget):
         except OSError:
             reveal(path)
         QMessageBox.information(
-            self, "Lab Logs",
+            self, APP_TITLE,
             f"Opened {path}.\n\nAdd or change commands there, then come back to this page — "
             f"it re-reads the file each time you open it.")

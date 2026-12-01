@@ -2,11 +2,11 @@
 
 ## v3.0.0
 
-**Lab Logs** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a
+**The Loremaster** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a
 terminal are unchanged; the window runs those same scripts, so the two can't
 drift apart.
 
-### New: the Lab Logs app
+### New: the The Loremaster app
 
 - **Fetch** — device, services and time range on one screen instead of four
   questions in a row. Picking a device fills in the services it normally uses,
@@ -44,14 +44,14 @@ works out each old run's window from the timestamps inside the log files.
 
 ### Updating itself
 
-The same arrangement as Test Tracker and Qave Inventory: Lab Logs checks on
+The same arrangement as Test Tracker and Qave Inventory: The Loremaster checks on
 launch and every hour, downloads a new version in the background, and then asks.
 **Ask me later** holds it off for four hours. It never installs on its own, and
 never while a fetch, an upload or another dialog is open. The ⬆ button in the
 sidebar installs it sooner; the toggle in Settings turns the whole thing off.
 
 Releases are now built by GitHub Actions on a tag (`.github/workflows/release.yml`)
-and the `Lab-Logs-mac.zip` it attaches is what the app downloads. The workflow
+and the `Loremaster-mac.zip` it attaches is what the app downloads. The workflow
 refuses to build if the tag and `APP_VERSION` disagree.
 
 Because this repo is private, that download needs a token. Three places are

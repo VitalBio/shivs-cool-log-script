@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.0.0
+# VERSION: 3.0.0      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 
@@ -98,7 +98,7 @@ archive_dir() {
   find "$d" -depth -type d -empty -delete
 }
 
-# Every fetch appends one line here, so the Lab Logs window shows runs made from
+# Every fetch appends one line here, so The Loremaster shows runs made from
 # a terminal too -- and so "the last 10 minutes" is remembered as the two
 # timestamps it actually meant, which is what makes re-downloading it later work.
 HISTORY_FILE="$HOME/.gl_history.jsonl"

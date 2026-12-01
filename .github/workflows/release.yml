@@ -36,12 +36,12 @@ jobs:
         run: ./scripts/build_mac.sh
 
       - name: Zip app
-        run: cd dist && ditto -c -k --keepParent "Lab Logs.app" Lab-Logs-mac.zip
+        run: cd dist && ditto -c -k --keepParent "The Loremaster.app" Loremaster-mac.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Lab-Logs-mac
-          path: dist/Lab-Logs-mac.zip
+          name: Loremaster-mac
+          path: dist/Loremaster-mac.zip
 
       - name: Write release notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -51,6 +51,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: Lab Logs ${{ github.ref_name }}
-          files: dist/Lab-Logs-mac.zip
+          name: The Loremaster ${{ github.ref_name }}
+          files: dist/Loremaster-mac.zip
           body_path: release-notes.md

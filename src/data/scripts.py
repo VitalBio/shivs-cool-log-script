@@ -7,7 +7,7 @@ Nothing here re-implements their logic, so the app and the terminal can never
 disagree about what a device type means.
 """
 
-import datetime, os, re, shlex, shutil, subprocess, sys
+import datetime, os, re, shlex, shutil, subprocess, sys, time
 
 LOG_ROOT = os.path.expanduser("~")
 ARCHIVE_DIR = "OLD_LOGS"
@@ -45,6 +45,48 @@ def jira_ready():
     return bool(jira_script()) and os.path.exists(JIRA_CONF)
 
 
+# Every question here is a subprocess, and the device list is the slow one: the
+# menu stats every log folder to put the most recently used first, which is ~170ms.
+# Switching to a page that asks three of these was a visible stutter, so the
+# answers are remembered. They only change when a script file does, so the cache
+# is keyed on their mtimes; the device list gets a time limit on top, because it
+# also depends on the log folders rather than only on the script.
+_CACHE = {}
+
+
+def _script_stamp():
+    out = []
+    for path in (fetch_script(), menu_script()):
+        try:
+            out.append(os.path.getmtime(path))
+        except OSError:
+            out.append(0)
+    return tuple(out)
+
+
+def _memo(key, compute, ttl=0):
+    stamp, now = _script_stamp(), time.monotonic()
+    hit = _CACHE.get(key)
+    if hit is not None and hit[0] == stamp and (not ttl or now - hit[1] < ttl):
+        return hit[2]
+    value = compute()
+    _CACHE[key] = (stamp, now, value)
+    return value
+
+
+def invalidate():
+    """Forget the remembered answers — after a fetch, or a new device, or an
+    update that replaced the scripts themselves."""
+    _CACHE.clear()
+
+
+def warm():
+    """Ask everything once, off the UI thread, so the first page switch is quick."""
+    hosts()
+    for device_type in device_types():
+        short_services(device_type)
+
+
 def _ask(script, *args, default="", timeout=10):
     """Run one of the scripts' --list-*/--default-* queries and return its output.
 
@@ -65,17 +107,20 @@ def _ask(script, *args, default="", timeout=10):
 # ── what the scripts know ─────────────────────────────────────────────────────
 
 def device_types():
-    return _ask(fetch_script(), "--list-types").split()
+    return _memo("types", lambda: _ask(fetch_script(), "--list-types").split())
 
 def services_for(device_type):
-    return _ask(fetch_script(), "--list-services", device_type).split()
+    return _memo(("services", device_type),
+                 lambda: _ask(fetch_script(), "--list-services", device_type).split())
 
 def default_type_for(host):
-    return _ask(fetch_script(), "--default-type", host)
+    return _memo(("default", host),
+                 lambda: _ask(fetch_script(), "--default-type", host))
 
 def ssh_target(host):
     """"user@host" or bare "host" — the same answer the fetch script uses."""
-    return _ask(fetch_script(), "--ssh-target", host, default=host) or host
+    return _memo(("ssh", host),
+                 lambda: _ask(fetch_script(), "--ssh-target", host, default=host) or host)
 
 def hosts():
     """Every device worth offering, most recently pulled first.
@@ -84,6 +129,10 @@ def hosts():
     copy of the menu too old to answer `--list-hosts` sends us to the files
     instead: the devices added by hand, plus any that already have a log folder.
     """
+    return _memo("hosts", _hosts_now, ttl=60)
+
+
+def _hosts_now():
     listed = _ask(menu_script(), "--list-hosts", timeout=5).split()
     if listed:
         return listed
@@ -129,10 +178,15 @@ def remember_host(host):
         return
     with open(HOSTS_FILE, "a") as fh:
         fh.write(host + "\n")
+    invalidate()
 
 
 def short_services(device_type):
     """"cc-driver-integrated.service …" → "cc, conductor", for the subtitle under a picker."""
+    return _memo(("short", device_type), lambda: _short_services_now(device_type))
+
+
+def _short_services_now(device_type):
     out = []
     for s in services_for(device_type):
         for suffix in (".service", "-integrated", "-driver"):
@@ -254,6 +308,8 @@ def refresh_from_bundle():
         except OSError as exc:
             return updated, f"Couldn't replace {name}: {exc}"
         updated.append(name)
+    if updated:
+        invalidate()           # the scripts themselves changed under us
     return updated, ""
 
 

@@ -7,6 +7,7 @@ the page is also a way to learn the command.
 """
 
 import os
+import time
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
@@ -14,6 +15,7 @@ from PyQt5.QtWidgets import (
     QWidget)
 from PyQt5.QtCore import Qt
 
+from app_info import APP_TITLE
 from data import scripts
 from ui.common import Card, hline, human_size, mono, small
 from ui.runner import ProcRunner
@@ -32,6 +34,7 @@ class FetchPage(QWidget):
         self.runner.output.connect(self._on_output)
         self.runner.finished.connect(self._on_finished)
         self._pending = None            # what we asked for, until the run finishes
+        self._disk_cache = None         # (when, answer) for the "Logs on disk" card
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -191,7 +194,7 @@ class FetchPage(QWidget):
             self.host.setCurrentIndex(0)
             return
         if not all(c.isalnum() or c in "._-" for c in name) or not name[0].isalnum():
-            QMessageBox.warning(self, "Lab Logs", f"'{name}' doesn't look like a hostname.")
+            QMessageBox.warning(self, APP_TITLE, f"'{name}' doesn't look like a hostname.")
             self.host.setCurrentIndex(0)
             return
         scripts.remember_host(name)         # the same ~/.gl_hosts the menu reads
@@ -215,6 +218,16 @@ class FetchPage(QWidget):
         self.stat_disk.set(*self._disk_summary())
 
     def _disk_summary(self):
+        """How much is on disk. Walking the whole log tree is quick once the OS
+        has it cached and slow when it hasn't, so the answer is kept for a minute."""
+        now = time.monotonic()
+        if self._disk_cache and now - self._disk_cache[0] < 60:
+            return self._disk_cache[1]
+        answer = self._disk_walk()
+        self._disk_cache = (now, answer)
+        return answer
+
+    def _disk_walk(self):
         total = 0
         for root_name in ("", scripts.ARCHIVE_DIR):
             root = os.path.join(scripts.LOG_ROOT, root_name) if root_name else scripts.LOG_ROOT
@@ -263,13 +276,13 @@ class FetchPage(QWidget):
             return
         host, device_type, mode, minutes, since, until, nick = self._current()
         if not host or host == OTHER:
-            QMessageBox.information(self, "Lab Logs", "Pick a device first.")
+            QMessageBox.information(self, APP_TITLE, "Pick a device first.")
             return
         if not device_type:
-            QMessageBox.information(self, "Lab Logs", "Pick which services to pull.")
+            QMessageBox.information(self, APP_TITLE, "Pick which services to pull.")
             return
         if mode == "range" and since >= until:
-            QMessageBox.information(self, "Lab Logs", "The start time needs to be before the end time.")
+            QMessageBox.information(self, APP_TITLE, "The start time needs to be before the end time.")
             return
 
         if mode == "minutes":
@@ -320,6 +333,7 @@ class FetchPage(QWidget):
             if empty:
                 bits.append(f"{len(empty)} came back empty — that service may not be running")
         self.result.setText("  ·  ".join(bits))
+        self._disk_cache = None         # a fetch just added to it
         self._stats()
 
         if pending["ticket"]:

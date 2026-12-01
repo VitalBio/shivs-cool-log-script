@@ -75,6 +75,9 @@ class MainWindow(QMainWindow):
         self._snooze_until = 0.0
 
         commands.ensure_file()
+        # Ask the scripts everything once, off the UI thread. Without this the
+        # first switch to Fetch, Live or Commands pays ~200ms of subprocess time.
+        self._run(scripts.warm, lambda _: None, pool=self.net_pool)
         self._build_ui()
         self.reload_history()
         ota.tidy_after_update()                    # clear up after an interrupted swap
@@ -140,6 +143,8 @@ class MainWindow(QMainWindow):
         return "fetch"
 
     def show_page(self, key):
+        # The page goes up first and fills itself in after, so a slow refresh
+        # can't hold the switch itself.
         self.sidebar.select(key)
         self.stack.setCurrentWidget(self.pages[key])
         self.pages[key].refresh()
@@ -161,6 +166,7 @@ class MainWindow(QMainWindow):
     # ── shared state ──────────────────────────────────────────────────────────
 
     def reload_history(self):
+        scripts.invalidate()        # a new run reorders the device list
         self.runs = history.load()
         page = self.stack.currentWidget()
         if page is self.pages["history"]:

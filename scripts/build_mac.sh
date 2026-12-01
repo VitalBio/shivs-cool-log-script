@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "Lab Logs.app" into dist/.  Pass --install to also copy it to /Applications.
+# Build "The Loremaster.app" into dist/.  Pass --install to also copy it to /Applications.
 set -euo pipefail
 cd "$(dirname "$0")/.."                 # the repo root
 
@@ -15,9 +15,9 @@ cd "$(dirname "$0")/.."                 # the repo root
 
 .venv/bin/pyinstaller --noconfirm --clean --log-level WARN \
     --windowed \
-    --name "Lab Logs" \
+    --name "The Loremaster" \
     --icon "$PWD/assets/icon.icns" \
-    --osx-bundle-identifier com.vitalbio.lab-logs \
+    --osx-bundle-identifier com.vitalbio.loremaster \
     --add-data "$PWD/assets/icon.png:assets" \
     --add-data "$PWD/CHANGELOG.md:." \
     --add-data "$PWD/shivs_cool_log_script.sh:scripts" \
@@ -25,26 +25,26 @@ cd "$(dirname "$0")/.."                 # the repo root
     --add-data "$PWD/shivs_jira_upload.sh:scripts" \
     --paths src \
     --specpath build \
-    src/lab_logs.py
+    src/loremaster.py
 
 # Stamp the version from src/app_info.py into the app (shown in Finder -> Get Info),
 # then re-sign, since editing Info.plist invalidates the signature.
 VERSION="$(sed -n 's/^APP_VERSION *= *"\([^"]*\)".*/\1/p' src/app_info.py)"
-PLIST="dist/Lab Logs.app/Contents/Info.plist"
+PLIST="dist/The Loremaster.app/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion; do
     /usr/libexec/PlistBuddy -c "Set :$key $VERSION" "$PLIST" 2>/dev/null ||
         /usr/libexec/PlistBuddy -c "Add :$key string $VERSION" "$PLIST"
 done
-codesign --force --deep --sign - "dist/Lab Logs.app" 2>/dev/null || true
+codesign --force --deep --sign - "dist/The Loremaster.app" 2>/dev/null || true
 
-echo "✓ Built dist/Lab Logs.app (version $VERSION)"
+echo "✓ Built dist/The Loremaster.app (version $VERSION)"
 
 if [ "${1:-}" = "--install" ]; then
     DEST="/Applications"
     [ -w "$DEST" ] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
-    pkill -f "Lab Logs.app/Contents/MacOS" 2>/dev/null || true
-    rm -rf "$DEST/Lab Logs.app"
-    cp -R "dist/Lab Logs.app" "$DEST/"
-    xattr -dr com.apple.quarantine "$DEST/Lab Logs.app" 2>/dev/null || true
+    pkill -f "The Loremaster.app/Contents/MacOS" 2>/dev/null || true
+    rm -rf "$DEST/The Loremaster.app"
+    cp -R "dist/The Loremaster.app" "$DEST/"
+    xattr -dr com.apple.quarantine "$DEST/The Loremaster.app" 2>/dev/null || true
     echo "✓ Installed to $DEST — open it from Launchpad or Spotlight"
 fi

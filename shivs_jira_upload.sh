@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.2.0
+# VERSION: 3.0.0      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -25,7 +25,7 @@ API="rest/api/3"
 die() { printf '  %s\n' "$*" >&2; exit 1; }
 
 # The same history file the fetch script writes. Noting the ticket here is what
-# lets the Lab Logs window show which ticket a run ended up on.
+# lets The Loremaster show which ticket a run ended up on.
 HISTORY_FILE="$LOG_ROOT/.gl_history.jsonl"
 
 json_escape() {

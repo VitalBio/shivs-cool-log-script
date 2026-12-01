@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 1.6.0
+# VERSION: 3.0.0      (one number across all three scripts and the app)
 # Menu front-end for shivs_cool_log_script.sh -- run it as `glm`.
 # Every screen just builds a normal command line and prints it before running,
 # so anyone who uses this a few times can graduate to typing `gl` directly.
@@ -141,7 +141,7 @@ remember_host() {
 }
 
 # The device list, most recently pulled first -- the same order this menu shows.
-# The Lab Logs window asks for it here so both front ends offer the same devices.
+# The Loremaster asks for it here so both front ends offer the same devices.
 case "${1:-}" in
   --list-hosts) sorted_hosts; exit 0 ;;
 esac

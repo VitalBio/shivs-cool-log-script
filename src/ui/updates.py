@@ -27,7 +27,7 @@ from data import config
 from ui.common import small, version_tuple
 from ui.theme import MUTED
 
-ZIP_NAME = "Lab-Logs-mac.zip"
+ZIP_NAME = "Loremaster-mac.zip"
 UPDATES_DIR = os.path.join(config.DATA_DIR, "updates")
 API = "https://api.github.com"
 LATER_HOURS = 4            # how long "Ask me later" holds the pop-up off
@@ -83,7 +83,7 @@ def github_token():
 def _request(url, accept="application/vnd.github+json"):
     req = urllib.request.Request(url)
     req.add_header("Accept", accept)
-    req.add_header("User-Agent", "lab-logs-updater")
+    req.add_header("User-Agent", "loremaster-updater")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     token = github_token()
     if token:
@@ -151,7 +151,7 @@ def version_newer(a, b):
 # ── the running app ───────────────────────────────────────────────────────────
 
 def app_bundle():
-    """The running Lab Logs.app, or None when run from source (or not on a Mac)."""
+    """The running The Loremaster.app, or None when run from source (or not on a Mac)."""
     if not (getattr(sys, "frozen", False) and sys.platform == "darwin"):
         return None
     p = os.path.abspath(sys.executable)

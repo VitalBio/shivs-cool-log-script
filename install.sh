@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up the lab log tools (gl / glm / glj) and, on macOS, the Lab Logs window.
+# Sets up the lab log tools (gl / glm / glj) and, on macOS, The Loremaster.
 # Run from the folder that contains it:  bash install.sh
 #   --with-app / --no-app   skip the question about building the window
 set -euo pipefail
@@ -142,8 +142,8 @@ if [[ "$OS" == Windows* ]]; then
   fi
 fi
 
-# --- 5. the Lab Logs window -------------------------------------------------
-step "Lab Logs, the window version"
+# --- 5. The Loremaster -------------------------------------------------
+step "The Loremaster, the window version"
 APP_WANTED=""
 case "${1:-}" in
   --with-app) APP_WANTED=y ;;
@@ -160,14 +160,14 @@ else
     say "   A window for all of the above: device and time pickers, a history of"
     say "   every pull with the ticket it went to, and the device command list."
     say "   It runs these same scripts, so nothing you already know changes."
-    printf '   build and install Lab Logs.app? [Y/n]: '
+    printf '   build and install The Loremaster.app? [Y/n]: '
     read -r APP_WANTED || APP_WANTED=""
     APP_WANTED="${APP_WANTED:-y}"
   fi
   if [[ "$APP_WANTED" =~ ^[Yy]$ ]]; then
     say "   Building. The first run downloads PyQt5, so give it a couple of minutes."
     if bash "$HERE/scripts/build_mac.sh" --install; then
-      say "   installed Lab Logs.app"
+      say "   installed The Loremaster.app"
       APP_INSTALLED=1
     else
       # The window is a convenience; the commands are the tool. One failing is
@@ -222,7 +222,7 @@ say "   To attach logs to a Jira ticket, set that up once with:"
 say "       glj --setup"
 if [[ "${APP_INSTALLED:-0}" == "1" ]]; then
   say ""
-  say "   Lab Logs is in your Applications folder -- open it from Spotlight."
+  say "   The Loremaster is in your Applications folder -- open it from Spotlight."
   say "   The first time it opens it reads the log folders you already have,"
   say "   so its History starts out full rather than empty."
 fi

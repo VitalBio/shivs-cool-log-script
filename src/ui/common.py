@@ -7,9 +7,11 @@ import os, re, subprocess, sys
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QSizePolicy,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from PyQt5.QtCore import QObject, QRunnable, Qt, pyqtSignal
+    QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QObject, QRect, QRunnable, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QPainter
 
 from ui.theme import BORDER, INK, MUTED, PILLS
 
@@ -178,6 +180,86 @@ def pill_cell(text, kind="neutral"):
     lay.addWidget(pill(text, kind))
     lay.addStretch(1)
     return box
+
+
+# ── cell painters ─────────────────────────────────────────────────────────────
+#
+# A few hundred rows of two-widget cells cost about 40ms to build, which is
+# enough to feel when switching to the History page. A delegate paints only the
+# rows actually on screen, so the cost stops depending on how many runs exist.
+
+TOP_ROLE = Qt.UserRole + 1
+SUB_ROLE = Qt.UserRole + 2
+PILL_ROLE = Qt.UserRole + 3
+
+
+def _draw_row_background(painter, option, index, delegate):
+    """Let the style draw selection and the row's bottom border, minus the text."""
+    opt = QStyleOptionViewItem(option)
+    delegate.initStyleOption(opt, index)
+    opt.text = ""
+    widget = opt.widget
+    style = widget.style() if widget else QApplication.style()
+    style.drawControl(QStyle.CE_ItemViewItem, opt, painter, widget)
+
+
+class TwoLineDelegate(QStyledItemDelegate):
+    """A bold line with a muted one under it: "proto-0028" over "inst · tip-lost"."""
+
+    def paint(self, painter, option, index):
+        _draw_row_background(painter, option, index, self)
+        top = index.data(TOP_ROLE) or ""
+        sub = index.data(SUB_ROLE) or ""
+        rect = option.rect.adjusted(10, 0, -8, 0)
+        painter.save()
+        bold = QFont(option.font)
+        bold.setBold(True)
+        painter.setFont(bold)
+        painter.setPen(QColor(INK))
+        if sub:
+            half = rect.height() // 2
+            painter.drawText(QRect(rect.x(), rect.y() + 4, rect.width(), half),
+                             Qt.AlignLeft | Qt.AlignVCenter, top)
+            quiet = QFont(option.font)
+            quiet.setPointSizeF(max(8.0, option.font.pointSizeF() - 2))
+            painter.setFont(quiet)
+            painter.setPen(QColor(MUTED))
+            painter.drawText(QRect(rect.x(), rect.y() + half - 2, rect.width(), half),
+                             Qt.AlignLeft | Qt.AlignVCenter, sub)
+        else:
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, top)
+        painter.restore()
+
+
+class PillDelegate(QStyledItemDelegate):
+    """A rounded status label in a cell, e.g. a Jira key. Plain text when empty."""
+
+    def paint(self, painter, option, index):
+        _draw_row_background(painter, option, index, self)
+        text = index.data(PILL_ROLE)
+        painter.save()
+        if not text:
+            painter.setPen(QColor(MUTED))
+            painter.drawText(option.rect.adjusted(10, 0, -8, 0),
+                             Qt.AlignLeft | Qt.AlignVCenter, index.data() or "")
+            painter.restore()
+            return
+        bg, fg = PILLS["info"]
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        bold = QFont(option.font)
+        bold.setBold(True)
+        bold.setPointSizeF(max(8.0, option.font.pointSizeF() - 1))
+        painter.setFont(bold)
+        width = min(painter.fontMetrics().horizontalAdvance(text) + 18,
+                    max(24, option.rect.width() - 16))
+        box = QRect(option.rect.x() + 8, option.rect.y() + (option.rect.height() - 22) // 2,
+                    width, 22)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawRoundedRect(box, 11, 11)
+        painter.setPen(QColor(fg))
+        painter.drawText(box, Qt.AlignCenter, text)
+        painter.restore()
 
 
 def two_line_cell(top_text, sub=""):

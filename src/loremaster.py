@@ -1,5 +1,5 @@
 """
-Lab Logs — pull journald logs off lab devices, keep track of what was pulled, and
+The Loremaster — pull journald logs off lab devices, keep track of what was pulled, and
 attach any of it to a Jira ticket.
 
 The window is a front end for the shell scripts that already do the work, so
@@ -7,7 +7,7 @@ The window is a front end for the shell scripts that already do the work, so
 
 Run from source (from the repo root):
     pip install -r requirements.txt
-    python src/lab_logs.py
+    python src/loremaster.py
 
 Build a double-clickable app:
     ./scripts/build_mac.sh
