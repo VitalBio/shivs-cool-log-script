@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0.2
+
+Dropped the "changes data" tag next to a command's name on the Commands page.
+The red Run button already says it, and saying it twice made the cards busier
+without making anything clearer. The button keeps a tooltip for anyone who
+wants it spelled out, and the confirmation dialog is unchanged.
+
 ## v3.0.1
 
 Error and warning lines stand out in the log panes.

@@ -196,8 +196,6 @@ class CommandsPage(QWidget):
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(title(cmd.label, 14))
-        if cmd.danger:
-            head.addWidget(pill("changes data", "bad"))
         if not cmd.shared:
             head.addWidget(pill("this Mac only", "neutral"))
         if cmd.is_new:
@@ -206,7 +204,11 @@ class CommandsPage(QWidget):
             head.addWidget(new)
         head.addStretch(1)
         run = QPushButton("Run")
+        # The red button is the marker. It used to carry a "changes data" tag
+        # beside the title as well, which said the same thing twice.
         run.setObjectName("danger" if cmd.danger else "primary")
+        run.setToolTip("Changes data on the device. You'll be asked to confirm."
+                       if cmd.danger else "")
         run.setCursor(Qt.PointingHandCursor)
         run.setMinimumWidth(90)
         run.setEnabled(bool(host))
