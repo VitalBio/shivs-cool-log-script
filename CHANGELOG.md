@@ -16,7 +16,11 @@ drift apart.
   row knows the window it covered as real timestamps, so **Re-download this
   window** three weeks later still means the ten minutes you were looking at
   then. Shows which Jira ticket a run was attached to.
-- **Live** — `gl <host>` in a pane, with a Stop button instead of Ctrl-C.
+- **Live** — `gl <host>` in a pane, with a Stop button instead of Ctrl-C. Long
+  lines wrap (switchable, and remembered), the filter box narrows what arrives
+  from here on, and **Open in Terminal** hands the same command to Terminal.app
+  and stops the one in the window — for scrollback you keep, find, and a real
+  Ctrl-C.
 - **Commands** — a short list of things you can run on a device. The list ships
   inside the app (`commands.json`), so editing it in the repo and cutting a
   release changes it for everyone; there is nothing to sync. It comes with

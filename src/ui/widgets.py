@@ -192,16 +192,24 @@ class Console(QPlainTextEdit):
 
     MAX_BLOCKS = 5000            # a live follow would otherwise grow without limit
 
-    def __init__(self, placeholder=""):
+    def __init__(self, placeholder="", wrap=False):
         super().__init__()
         self.setObjectName("console")
         self.setReadOnly(True)
         self.setMaximumBlockCount(self.MAX_BLOCKS)
         self.setPlaceholderText(placeholder)
-        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.set_wrap(wrap)
         font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         font.setPointSize(11)
         self.setFont(font)
+
+    def set_wrap(self, on):
+        """Wrap long lines, or let them run off to the right with a scrollbar.
+
+        Journald lines carry a timestamp, a host and a unit before the message,
+        so an interesting one is usually wider than the pane.
+        """
+        self.setLineWrapMode(QPlainTextEdit.WidgetWidth if on else QPlainTextEdit.NoWrap)
 
     def append_text(self, text):
         at_end = self.verticalScrollBar().value() >= self.verticalScrollBar().maximum() - 4

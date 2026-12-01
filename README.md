@@ -201,6 +201,21 @@ runs** does it again if you copy folders in by hand.)
 `gl <host>` in a pane: conductor's journal as it happens, with a Stop button
 instead of Ctrl-C. Nothing is saved — use Fetch for that.
 
+Long lines wrap by default, which journald lines generally are once the
+timestamp, host and unit are in front of the message. The tick-box turns that
+off if you'd rather scroll sideways, and the choice is remembered.
+
+The filter box narrows what arrives **from here on**. Lines already on screen
+stay put, and lines hidden while the filter was set don't come back when you
+clear it — the pane keeps a fixed amount of scrollback, so re-filtering it would
+mean holding on to everything that was ever hidden.
+
+**Open in Terminal** hands the same command to Terminal.app and stops the one in
+here. Worth doing for anything you'll stare at for a while: you get scrollback
+you keep, find, copy-paste that behaves, and a real Ctrl-C. It writes a small
+`follow-<device>.command` into the app's own folder and opens that, one file per
+device, rewritten each time.
+
 ### Keeping it up to date
 
 Checks on launch and hourly, downloads in the background, then asks. **Ask me
