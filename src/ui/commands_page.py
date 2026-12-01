@@ -265,6 +265,7 @@ class CommandsPage(QWidget):
         self.runner.start(cmd.argv(host))
 
     def _finished(self, code, _run_dir):
+        self.console.flush()
         self.stop_btn.hide()
         self.win.set_busy(False, "")
         if code == 0:

@@ -238,6 +238,7 @@ class MainWindow(QMainWindow):
         if not pending:
             return
         ticket, run_dir, console, result_label = pending
+        console.flush()
         if code == 0:
             history.set_ticket(run_dir, ticket)
             self.reload_history()

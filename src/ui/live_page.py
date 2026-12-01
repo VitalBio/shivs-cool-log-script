@@ -156,9 +156,9 @@ class LivePage(QWidget):
         self.runner.start(argv)
 
     def _finished(self, code, _run_dir):
-        if self._partial:                       # flush whatever didn't end in a newline
-            self.console.append_text(self._partial + "\n")
-            self._partial = ""
+        if self._partial:                       # whatever didn't end in a newline
+            self._on_output("\n")
+        self.console.flush()
         self.start_btn.setText("Start")
         self.header.set_sub("Stopped.")
         self.win.set_busy(False, "")

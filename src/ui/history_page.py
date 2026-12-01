@@ -393,6 +393,7 @@ class HistoryPage(QWidget):
         self.runner.start(argv, want_run_dir=True, env_extra={"GL_SOURCE": "replay"})
 
     def _replay_finished(self, code, run_dir):
+        self.console.flush()
         pending, self._pending = self._pending, None
         self.stop_btn.hide()
         self.replay_btn.setEnabled(True)

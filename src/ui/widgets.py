@@ -3,19 +3,23 @@ The app's bigger pieces: the sidebar, page headers, the stat cards along the top
 the log console, and the time selector shared by the fetch and history pages.
 """
 
-import os, sys
+import os, re, sys
 from datetime import datetime, timedelta
 
 from PyQt5.QtWidgets import (
     QButtonGroup, QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
     QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 from PyQt5.QtCore import QDateTime, Qt, pyqtSignal
-from PyQt5.QtGui import QFontDatabase, QPixmap, QTextCursor
+from PyQt5.QtGui import (
+    QBrush, QColor, QFont, QFontDatabase, QPixmap, QTextBlockFormat, QTextCharFormat,
+    QTextCursor)
 
 from app_info import APP_TITLE, APP_VERSION
 from data import history
 from ui.common import Card, small
-from ui.theme import INK, MUTED, SIDEBAR_MUTED, SUBTLE
+from ui.theme import (
+    CONSOLE_ERROR_BG, CONSOLE_ERROR_FG, CONSOLE_FG, CONSOLE_WARN_BG, CONSOLE_WARN_FG,
+    INK, MUTED, SIDEBAR_MUTED, SUBTLE)
 
 
 def asset(name):
@@ -188,9 +192,20 @@ class StatCard(Card):
 # ── console ───────────────────────────────────────────────────────────────────
 
 class Console(QPlainTextEdit):
-    """Where a running script's output goes. Keeps the newest line in view."""
+    """Where a running script's output goes. Keeps the newest line in view.
+
+    Error and warning lines are picked out as they arrive. Matching happens per
+    whole line, so a chunk that stops mid-line is held back until the rest turns
+    up — classifying half a line would miss a level marker split across two
+    reads and colour the wrong one.
+    """
 
     MAX_BLOCKS = 5000            # a live follow would otherwise grow without limit
+
+    # What counts as a level. The brackets are what conductor and the drivers
+    # print; WARNING is taken alongside WARN because both show up.
+    ERROR_RE = re.compile(r"\[\s*(ERROR|ERR|FATAL|CRITICAL)\s*\]", re.IGNORECASE)
+    WARN_RE = re.compile(r"\[\s*(WARN|WARNING)\s*\]", re.IGNORECASE)
 
     def __init__(self, placeholder="", wrap=False):
         super().__init__()
@@ -202,6 +217,25 @@ class Console(QPlainTextEdit):
         font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         font.setPointSize(11)
         self.setFont(font)
+        self._partial = ""
+        self._styles = self._build_styles()
+
+    def _build_styles(self):
+        """(block format, char format) per level, built once rather than per line."""
+        styles = {}
+        for level, fg, bg, bold in (("error", CONSOLE_ERROR_FG, CONSOLE_ERROR_BG, True),
+                                    ("warn", CONSOLE_WARN_FG, CONSOLE_WARN_BG, False),
+                                    ("plain", CONSOLE_FG, None, False)):
+            block = QTextBlockFormat()
+            if bg:
+                # On the block, not the characters: that fills the whole line
+                # across the pane, including the wrapped part of a long one.
+                block.setBackground(QBrush(QColor(bg)))
+            char = QTextCharFormat()
+            char.setForeground(QBrush(QColor(fg)))
+            char.setFontWeight(QFont.Bold if bold else QFont.Normal)
+            styles[level] = (block, char)
+        return styles
 
     def set_wrap(self, on):
         """Wrap long lines, or let them run off to the right with a scrollbar.
@@ -211,11 +245,45 @@ class Console(QPlainTextEdit):
         """
         self.setLineWrapMode(QPlainTextEdit.WidgetWidth if on else QPlainTextEdit.NoWrap)
 
+    def level_of(self, line):
+        """"error", "warn" or "plain". Error wins when a line has both."""
+        if self.ERROR_RE.search(line):
+            return "error"
+        if self.WARN_RE.search(line):
+            return "warn"
+        return "plain"
+
+    def clear(self):
+        self._partial = ""
+        super().clear()
+
     def append_text(self, text):
+        """Add output. Only whole lines are drawn; a partial tail waits for the rest."""
+        self._partial += text
+        lines = self._partial.split("\n")
+        self._partial = lines.pop()
+        if lines:
+            self._write(lines)
+
+    def flush(self):
+        """Draw a last line that never got its newline — a process that stopped, say."""
+        if self._partial:
+            tail, self._partial = self._partial, ""
+            self._write([tail])
+
+    def _write(self, lines):
         at_end = self.verticalScrollBar().value() >= self.verticalScrollBar().maximum() - 4
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.End)
-        cursor.insertText(text)
+        for line in lines:
+            block, char = self._styles[self.level_of(line)]
+            cursor.setBlockFormat(block)
+            cursor.insertText(line, char)
+            cursor.insertBlock()
+        # The block now waiting for the next line inherits what the last one used,
+        # which would leave a coloured empty stripe along the bottom.
+        cursor.setBlockFormat(self._styles["plain"][0])
+        cursor.setCharFormat(self._styles["plain"][1])
         if at_end:                                  # don't yank the view if they scrolled up
             self.moveCursor(QTextCursor.End)
             self.ensureCursorVisible()

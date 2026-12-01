@@ -205,6 +205,20 @@ Long lines wrap by default, which journald lines generally are once the
 timestamp, host and unit are in front of the message. The tick-box turns that
 off if you'd rather scroll sideways, and the choice is remembered.
 
+Lines carrying a level marker are picked out as they arrive, so a problem is
+visible without reading every line:
+
+| In the line | How it's drawn |
+|---|---|
+| `[ERROR]`, `[ERR]`, `[FATAL]`, `[CRITICAL]` | bold, red, red-tinted row |
+| `[WARN]`, `[WARNING]` | amber, amber-tinted row |
+
+Case doesn't matter and spacing inside the brackets is allowed. It is the
+bracketed marker that counts — the word "error" in a message, or a path like
+`/var/log/errors/`, is left alone. This applies to every log pane in the
+window, not just this one: Fetch, re-downloads in History, and command output
+are all drawn the same way.
+
 The filter box narrows what arrives **from here on**. Lines already on screen
 stay put, and lines hidden while the filter was set don't come back when you
 clear it — the pane keeps a fixed amount of scrollback, so re-filtering it would

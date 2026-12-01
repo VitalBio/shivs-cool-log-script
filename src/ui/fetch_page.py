@@ -309,6 +309,7 @@ class FetchPage(QWidget):
         self.console.append_text(text)
 
     def _on_finished(self, code, run_dir):
+        self.console.flush()
         self._set_busy(False)
         pending, self._pending = self._pending, None
         if code != 0 or not run_dir:

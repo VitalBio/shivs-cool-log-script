@@ -20,6 +20,14 @@ PILLS = {"ok":      ("#E2F1EA", "#2B6B4D"),
          "info":    ("#E2ECF7", "#2A5E92"),
          "neutral": ("#EEECE7", "#5C6068")}
 
+# The log panes. Dark, so a wall of journald text is easier on the eyes than the
+# cards around it, with error and warning lines picked out. The two highlight
+# colours are chosen to stay readable on that background rather than to match the
+# red and amber used on the light cards, which wash out on it.
+CONSOLE_BG, CONSOLE_FG = "#1B2430", "#D8E1EC"
+CONSOLE_ERROR_FG, CONSOLE_ERROR_BG = "#FF8A80", "#40222A"
+CONSOLE_WARN_FG, CONSOLE_WARN_BG = "#F0C04A", "#3A3017"
+
 # One colour per driver, so the same service is always the same colour.
 SERVICE_COLORS = {"conductor": ACCENT, "cc": TEAL, "ht": "#C08A3E",
                   "ia": "#8A6FB0", "ch": "#4FA3C7"}
@@ -93,8 +101,8 @@ STYLESHEET = f"""
         padding: 8px 10px; border: none; border-bottom: 1px solid {BORDER};
     }}
     QPlainTextEdit#console {{
-        background: #1B2430; color: #D8E1EC; border: 1px solid #16202B; border-radius: 10px;
-        padding: 10px; selection-background-color: {ACCENT};
+        background: {CONSOLE_BG}; color: {CONSOLE_FG}; border: 1px solid #16202B;
+        border-radius: 10px; padding: 10px; selection-background-color: {ACCENT};
     }}
 
     QCalendarWidget QAbstractItemView:enabled {{
