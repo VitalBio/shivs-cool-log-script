@@ -6,6 +6,6 @@ build checks that they match.
 """
 
 APP_TITLE   = "The Lore Keeper"
-APP_VERSION = "3.0.0"         # bump this for each release, then push a matching tag (v3.0.0)
+APP_VERSION = "3.0.1"         # bump this for each release, then push a matching tag (v3.0.1)
 REPO        = "VitalBio/shivs-cool-log-script"
 INSTALL_CMD = f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash"

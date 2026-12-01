@@ -1,5 +1,25 @@
 # Changelog
 
+## v3.0.1
+
+Error and warning lines stand out in the log panes.
+
+- `[ERROR]`, `[ERR]`, `[FATAL]` and `[CRITICAL]` draw bold on a red row;
+  `[WARN]` and `[WARNING]` on an amber one. Case doesn't matter and spacing
+  inside the brackets is fine. Only the bracketed marker counts, so the word
+  "error" in a message, or a path like `/var/log/errors/`, is left alone.
+- Every pane in the window, not just Live: Fetch, re-downloads in History and
+  command output share the one widget.
+- The tint covers the wrapped continuation of a long line, not just as far as
+  the text happens to reach.
+
+Also: the app no longer offers to replace your `gl` / `glm` / `glj` when the
+only thing that changed is the version number in them. One number covers the
+app and all three scripts, so a release that only touched the app used to move
+their numbers too and then ask everyone to replace a file with itself. It now
+compares what's in the script, ignoring that line. **This release is the first
+one that would have done it** — nothing in the scripts changed since v3.0.0.
+
 ## v3.0.0
 
 **The Lore Keeper** — a window for the whole thing, on macOS. `gl`, `glm` and `glj` in a

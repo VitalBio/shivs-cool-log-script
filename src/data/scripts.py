@@ -254,8 +254,23 @@ def version_of(path):
     return tuple(int(n) for n in match.group(1).split(".")) if match else ()
 
 
+def _body(path):
+    """The script without its VERSION line.
+
+    One number covers the app and all three scripts, so a release that only
+    touched the app still moves their numbers. Comparing what's left tells a
+    script that actually changed from one that was carried along by someone
+    else's release -- and saves asking people to replace a file with itself.
+    """
+    try:
+        with open(path) as fh:
+            return "".join(ln for ln in fh if not ln.startswith("# VERSION:"))
+    except OSError:
+        return ""
+
+
 def stale():
-    """[(name, installed version, bundled version)] for scripts the app ships newer.
+    """[(name, installed version, bundled version)] for scripts worth replacing.
 
     An installed script with no version line at all counts as stale: every
     version that has one is newer than one that doesn't.
@@ -267,8 +282,11 @@ def stale():
             continue
         dst = os.path.join(LOG_ROOT, name)
         theirs, ours = version_of(dst), version_of(src)
-        if ours and ours > theirs:
-            out.append((name, ".".join(map(str, theirs)) or "none", ".".join(map(str, ours))))
+        if not ours or ours <= theirs:
+            continue
+        if _body(src) == _body(dst):
+            continue            # same script, newer number: nothing to do
+        out.append((name, ".".join(map(str, theirs)) or "none", ".".join(map(str, ours))))
     return out
 
 
