@@ -3,11 +3,14 @@
 ## v3.2.0
 
 - **A fetch shows its drivers as steps instead of a wall of text.** A row of
-  circles — CC, HT, IA, CH, CDTR — the one in flight filled in, the finished
-  ones ticked, with a line underneath saying which it is on. The row matches
-  whichever device type is picked, and it's drawn before you start so the panel
-  says what a fetch is going to do. When it finishes you get **Logs saved to …**
-  and **Open folder**, which is what anyone wanted from that panel.
+  circles — CC, HT, IA, CH, CDTR — with the name readable the whole way
+  through: outlined while it's being collected, filled when it's done, filled
+  red with a cross if it didn't come back. Underneath, a line saying which one
+  it's on. The row follows the Services dropdown, so it always shows what this
+  fetch will actually do, and it's drawn before you press anything. When it
+  finishes you get **Logs saved to …** and **Open folder**.
+- A fetch where only some services failed says so — *2 of 5 didn't come back* —
+  next to the folder it did save.
 - **Device names read in capitals** — CHERRY, PROTO-0028 — in the pickers, in
   History and on the cards. Only on screen; ssh still gets the real name.
 - The script's own output is still there behind **Show output**, folded away

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from PyQt5.QtWidgets import (
     QButtonGroup, QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
     QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from PyQt5.QtCore import QDateTime, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QDateTime, QPointF, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import (
     QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPen, QPixmap,
     QTextBlockFormat, QTextCharFormat, QTextCursor)
@@ -19,7 +19,7 @@ from data import history
 from ui.common import Card, small
 from ui.theme import (
     ACCENT, ACCENT_SOFT, BORDER, CONSOLE_ERROR_BG, CONSOLE_ERROR_FG, CONSOLE_FG,
-    CONSOLE_WARN_BG, CONSOLE_WARN_FG, INK, MUTED, SIDEBAR_MUTED, SUBTLE)
+    CONSOLE_WARN_BG, CONSOLE_WARN_FG, INK, MUTED, RED, SIDEBAR_MUTED, SUBTLE)
 
 
 def asset(name):
@@ -295,35 +295,52 @@ class StepBar(QWidget):
     """The services of a fetch as a row of labelled circles joined by a line.
 
     One circle per driver, named rather than numbered, because "3 of 5" tells
-    you how far along a fetch is and not which driver is being slow. The row is
-    drawn rather than built from widgets: it is repainted on every step, and the
-    labels come from whatever device type is picked, so the count changes.
+    you how far along a fetch is and not which driver is being slow. The name
+    stays readable in every state: a tick drawn across the circle would hide
+    the one thing the circle is for, so the outcome goes in a small badge on
+    the rim instead.
+
+        waiting    grey outline
+        running    accent outline, with a soft ring
+        done       filled, tick badge
+        failed     filled red, cross badge
+
+    Drawn rather than built from widgets: it repaints on every step, and the
+    number of circles changes with the device type.
     """
 
-    MIN_D, MAX_D = 40, 64
-    GAP = 18
+    MIN_D, MAX_D = 44, 68
+    GAP = 22
+    WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
 
     def __init__(self):
         super().__init__()
         self.labels = []
-        self.current = -1          # -1 nothing started; len(labels) all finished
-        self.setMinimumHeight(self.MAX_D + 8)
+        self.states = []
+        self.setMinimumHeight(self.MAX_D + 16)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    # -- state ---------------------------------------------------------------
 
     def set_steps(self, labels):
         self.labels = list(labels)
-        self.current = -1
+        self.states = [self.WAITING] * len(self.labels)
         self.update()
 
-    def set_current(self, index):
-        self.current = index
-        self.update()
+    def set_running(self, index):
+        if 0 <= index < len(self.states):
+            self.states[index] = self.RUNNING
+            self.update()
 
-    def finish(self):
-        self.current = len(self.labels)
-        self.update()
+    def set_result(self, index, ok):
+        if 0 <= index < len(self.states):
+            self.states[index] = self.DONE if ok else self.FAILED
+            self.update()
 
-    # -- geometry -------------------------------------------------------------
+    def finished_count(self):
+        return sum(1 for s in self.states if s in (self.DONE, self.FAILED))
+
+    # -- geometry ------------------------------------------------------------
 
     def _diameter(self):
         n = len(self.labels)
@@ -339,7 +356,7 @@ class StepBar(QWidget):
         y = self.height() / 2
         return [(x + i * (d + self.GAP), y) for i in range(n)]
 
-    # -- painting -------------------------------------------------------------
+    # -- painting ------------------------------------------------------------
 
     def paintEvent(self, _event):
         if not self.labels:
@@ -350,65 +367,75 @@ class StepBar(QWidget):
         centres = self._centres(d)
 
         # Joins first, so the circles sit on top of them.
-        p.setPen(QPen(QColor(BORDER), 3))
         for i in range(len(centres) - 1):
             (x1, y), (x2, _) = centres[i], centres[i + 1]
-            done = i < self.current
-            p.setPen(QPen(QColor(ACCENT if done else BORDER), 3))
+            state = self.states[i]
+            colour = {self.DONE: ACCENT, self.FAILED: RED}.get(state, BORDER)
+            p.setPen(QPen(QColor(colour), 3))
             p.drawLine(int(x1 + d / 2), int(y), int(x2 - d / 2), int(y))
 
         for i, (cx, cy) in enumerate(centres):
             box = QRectF(cx - d / 2, cy - d / 2, d, d)
-            if i < self.current:
-                self._draw_done(p, box, d)
-            elif i == self.current:
-                self._draw_current(p, box, d, self.labels[i])
-            else:
-                self._draw_waiting(p, box, d, self.labels[i])
+            self._draw_step(p, box, d, self.labels[i], self.states[i])
         p.end()
 
     def _label_font(self, d, text):
         font = QFont(self.font())
         font.setBold(True)
-        # CDTR needs to fit the same circle as CC without spilling out of it.
-        font.setPixelSize(max(10, int(d * (0.34 if len(text) > 3 else 0.40))))
+        # CDTR has to fit the same circle as CC without spilling out of it.
+        font.setPixelSize(max(10, int(d * (0.30 if len(text) > 3 else 0.36))))
         return font
 
-    def _draw_done(self, p, box, d):
-        p.setPen(QPen(QColor(ACCENT), 3))
-        p.setBrush(QBrush(QColor("#FFFFFF")))
+    def _draw_step(self, p, box, d, text, state):
+        if state == self.RUNNING:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(ACCENT_SOFT)))      # the live one, across the room
+            p.drawEllipse(box.adjusted(-5, -5, 5, 5))
+
+        fill, edge, ink = {
+            self.WAITING: ("#FFFFFF", BORDER, MUTED),
+            self.RUNNING: ("#FFFFFF", ACCENT, ACCENT),
+            self.DONE:    (ACCENT, ACCENT, "#FFFFFF"),
+            self.FAILED:  (RED, RED, "#FFFFFF"),
+        }[state]
+        p.setPen(QPen(QColor(edge), 3))
+        p.setBrush(QBrush(QColor(fill)))
         p.drawEllipse(box)
-        tick = QPainterPath()
+
+        p.setPen(QPen(QColor(ink)))
+        p.setFont(self._label_font(d, text))
+        p.drawText(box, Qt.AlignCenter, text)
+
+        if state in (self.DONE, self.FAILED):
+            self._draw_badge(p, box, d, state)
+
+    def _draw_badge(self, p, box, d, state):
+        """A tick or a cross on the rim, clear of the name."""
+        r = d * 0.21
         c = box.center()
-        tick.moveTo(c.x() - d * 0.17, c.y())
-        tick.lineTo(c.x() - d * 0.04, c.y() + d * 0.14)
-        tick.lineTo(c.x() + d * 0.19, c.y() - d * 0.15)
-        pen = QPen(QColor(ACCENT), max(2.5, d * 0.07))
+        bx, by = c.x() + d * 0.33, c.y() - d * 0.33
+        badge = QRectF(bx - r, by - r, r * 2, r * 2)
+        colour = ACCENT if state == self.DONE else RED
+        p.setPen(QPen(QColor("#FFFFFF"), 2))
+        p.setBrush(QBrush(QColor(colour)))
+        p.drawEllipse(badge)
+
+        pen = QPen(QColor("#FFFFFF"), max(2.0, r * 0.34))
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
-        p.drawPath(tick)
-
-    def _draw_current(self, p, box, d, text):
-        # A soft ring, so the one in flight reads as the live one across the room.
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(ACCENT_SOFT)))
-        p.drawEllipse(box.adjusted(-5, -5, 5, 5))
-        p.setBrush(QBrush(QColor(ACCENT)))
-        p.setPen(QPen(QColor(ACCENT), 2))
-        p.drawEllipse(box)
-        p.setPen(QPen(QColor("#FFFFFF")))
-        p.setFont(self._label_font(d, text))
-        p.drawText(box, Qt.AlignCenter, text)
-
-    def _draw_waiting(self, p, box, d, text):
-        p.setPen(QPen(QColor(BORDER), 3))
-        p.setBrush(QBrush(QColor("#FFFFFF")))
-        p.drawEllipse(box)
-        p.setPen(QPen(QColor(MUTED)))
-        p.setFont(self._label_font(d, text))
-        p.drawText(box, Qt.AlignCenter, text)
+        if state == self.DONE:
+            tick = QPainterPath()
+            tick.moveTo(bx - r * 0.45, by + r * 0.02)
+            tick.lineTo(bx - r * 0.10, by + r * 0.38)
+            tick.lineTo(bx + r * 0.48, by - r * 0.36)
+            p.drawPath(tick)
+        else:
+            p.drawLine(QPointF(bx - r * 0.38, by - r * 0.38),
+                       QPointF(bx + r * 0.38, by + r * 0.38))
+            p.drawLine(QPointF(bx + r * 0.38, by - r * 0.38),
+                       QPointF(bx - r * 0.38, by + r * 0.38))
 
 
 # ── time selector ─────────────────────────────────────────────────────────────

@@ -75,7 +75,7 @@ class FetchPage(QWidget):
         grid.addWidget(small("SERVICES", SUBTLE, 11), 0, 1)
         self.type = QComboBox()
         self.type.setMinimumWidth(240)
-        self.type.currentIndexChanged.connect(self._preview)
+        self.type.currentIndexChanged.connect(self._type_changed)
         grid.addWidget(self.type, 1, 1)
 
         grid.addWidget(small("LABEL  (optional)", SUBTLE, 11), 0, 2)
@@ -217,6 +217,11 @@ class FetchPage(QWidget):
             if idx >= 0:
                 self.type.setCurrentIndex(idx)
         self.type.blockSignals(False)
+
+    def _type_changed(self):
+        """The row of circles is the service list, so it follows this dropdown."""
+        self._show_steps()
+        self._preview()
 
     def _host_changed(self):
         host = self.host.currentData()
@@ -361,7 +366,6 @@ class FetchPage(QWidget):
         self.open_btn.hide()
         self._last_run_dir = ""
         self.steps.set_steps([driver_label(s) for s in scripts.services_for(device_type)])
-        self.steps.set_current(0)
         self.step.setText("Connecting…")
         self._set_busy(True, f"Fetching from {host}…")
         self.runner.start(argv, want_run_dir=True,
@@ -382,6 +386,8 @@ class FetchPage(QWidget):
         for line in lines:
             if line.startswith("GL_PROGRESS "):
                 self._progress_line(line)
+            elif line.startswith("GL_RESULT "):
+                self._result_line(line)
             else:
                 plain.append(line)
         if plain:
@@ -398,21 +404,30 @@ class FetchPage(QWidget):
             return
         service = parts[3]
         if service == "-":
-            self.steps.finish()
             self.step.setText("Finishing up…")
             return
-        self.steps.set_current(done)
+        self.steps.set_running(done)
         self.step.setText(f"Collecting {driver_label(service)} — "
                           f"{done + 1} of {total}")
+
+    def _result_line(self, line):
+        """GL_RESULT <index> <ok|failed>"""
+        parts = line.split()
+        if len(parts) < 3:
+            return
+        try:
+            index = int(parts[1])
+        except ValueError:
+            return
+        self.steps.set_result(index, parts[2] == "ok")
 
     def _on_finished(self, code, run_dir):
         if self._partial:
             self.console.append_text(self._partial + "\n")
             self._partial = ""
         self.console.flush()
+        # Each circle already has its outcome from GL_RESULT; nothing to settle.
         self.step.setText("")
-        if code == 0 and run_dir:
-            self.steps.finish()
         self.details_btn.show()
         self._set_busy(False)
         pending, self._pending = self._pending, None
@@ -442,6 +457,10 @@ class FetchPage(QWidget):
         self.open_btn.setVisible(bool(self._last_run_dir))
         if run:
             bits.append(f"{len(run.files())} file(s), {human_size(run.size())}")
+            failed = sum(1 for s in self.steps.states if s == self.steps.FAILED)
+            if failed:
+                bits.append(f"{failed} of {len(self.steps.states)} didn't come back "
+                            f"— see the output")
             empty = run.empty_files()
             if empty and len(empty) == len(run.files()):
                 bits.append("every file came back empty — nothing was logged in that window")

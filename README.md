@@ -175,8 +175,10 @@ ticket are optional; fill in the ticket and the run is attached as soon as it
 lands.
 
 A row of circles — one per driver, CC / HT / IA / CH / CDTR — shows the fetch
-working through them: the one in flight filled in, the finished ones ticked, and
-a line underneath naming the current one. When it finishes you get the folder it saved to and **Open folder**,
+working through them. The name stays readable throughout: outlined while being
+collected, filled when done, filled red with a cross if it didn't come back.
+The row follows the Services dropdown, so it always matches what the fetch will
+do. When it finishes you get the folder it saved to and **Open folder**,
 which shows it in Finder. The script's own output is behind **Show output** —
 folded away normally, opened automatically if the fetch fails.
 

@@ -312,6 +312,7 @@ TARGET="$(ssh_target "$HOST")"
 # anyone reworded it.
 #
 #   GL_PROGRESS <finished> <total> <service about to run, or - when done>
+#   GL_RESULT   <index> <ok|failed>        how the service at <index> ended
 #
 SERVICE_COUNT=0
 for service in $SERVICES; do SERVICE_COUNT=$((SERVICE_COUNT + 1)); done
@@ -321,11 +322,15 @@ progress() {
   printf 'GL_PROGRESS %s %s %s\n' "$1" "$SERVICE_COUNT" "$2"
 }
 
+result() {
+  [[ -n "${GL_PROGRESS:-}" ]] || return 0
+  printf 'GL_RESULT %s %s\n' "$1" "$2"
+}
+
 INDEX=0
 for service in $SERVICES; do
   TOTAL=$((TOTAL + 1))
   progress "$INDEX" "$service"
-  INDEX=$((INDEX + 1))
   short="${service%.service}"
   short="${short%-integrated}"
   outfile="$RUN_DIR/${HOST_SHORT}_${short//-/_}_log_${TIMESTAMP}${SUFFIX}.txt"
@@ -336,10 +341,14 @@ for service in $SERVICES; do
   remote_cmd="journalctl -u $(printf '%q' "$service") -o short-iso-precise $TIME_ARGS"
 
   echo "Fetching $service from $TARGET -> $outfile"
-  if ! ssh "${SSH_OPTS[@]}" "$TARGET" "$remote_cmd" > "$outfile"; then
+  if ssh "${SSH_OPTS[@]}" "$TARGET" "$remote_cmd" > "$outfile"; then
+    result "$INDEX" ok
+  else
     echo "  WARNING: failed to fetch $service from $HOST" >&2
     FAILED=$((FAILED + 1))
+    result "$INDEX" failed
   fi
+  INDEX=$((INDEX + 1))
 done
 progress "$SERVICE_COUNT" "-"
 
