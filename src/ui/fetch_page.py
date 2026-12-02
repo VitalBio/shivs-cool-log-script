@@ -203,11 +203,10 @@ class FetchPage(QWidget):
             note = f"No default services set for {host}; pick the ones you want."
         else:
             note = ""
-        # When the VPN name differs, say which machine this will actually reach.
-        if host and scripts.remote_mode():
-            vpn = scripts.remote_host_for(host)
-            if vpn:
-                note += f"   Over the VPN: {scripts.ssh_target(host)}"
+        # A QA instrument is reached by a longer name than the one you picked;
+        # say which box this will actually land on.
+        if host and scripts.ssh_name_for(host):
+            note += f"   Reached as {scripts.ssh_target(host)}"
         self.services_note.setText(note)
         self._preview()
 

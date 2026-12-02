@@ -523,13 +523,14 @@ HOSTS=(
 )
 ```
 
-**`~/shivs_cool_log_script.sh`** — devices the VPN knows by a different name.
-On the lab network a QA instrument answers to its short name; from home it only
-answers to the short name plus its mainboard number. Add one in
-`remote_host_for()` and commit it, like the service lists:
+**`~/shivs_cool_log_script.sh`** — devices that answer to a longer name than
+the one you type. A QA instrument is reached by its short name plus its
+mainboard number, and that name works from the office and over the VPN alike,
+so it is simply the name used. Add one in `ssh_name_for()` and commit it, like
+the service lists:
 
 ```bash
-remote_host_for() {
+ssh_name_for() {
   case "${1#rpi-}" in
   proto-0028)  echo "proto-0028-3725-007" ;;
   cherry)      echo "cherry-3725-015" ;;
@@ -538,18 +539,11 @@ remote_host_for() {
 }
 ```
 
-Switch it on from home and off in the lab — from the terminal, or in
-Settings → Where the devices are:
-
-```bash
-gl remote on        # gl remote, on its own, says which is in force
-```
-
-The short name stays what you type, what the picker shows, and what History
-records. Only the ssh gets the long one. That means a run fetched in the lab
-**re-downloads correctly from home**, and the other way round, because what was
-saved was never the network-specific name. `GL_REMOTE=1` or `GL_REMOTE=0`
-overrides it for a single command.
+The short name stays what you type, what the picker offers and what History
+records; only the ssh gets the long one. So a run is recorded under a name that
+doesn't depend on where it was fetched from, and **re-downloads correctly from
+anywhere**. The Fetch page shows the full name under the device picker, so it's
+clear which box a fetch will land on.
 
 **`~/.gl_hosts`** — your own additions. Pick `+ other host...` in the menu, type
 a hostname, and it's appended here automatically, so it's in the list from then

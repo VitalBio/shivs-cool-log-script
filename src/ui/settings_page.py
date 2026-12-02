@@ -47,7 +47,6 @@ class SettingsPage(QWidget):
         root.setContentsMargins(0, 0, 8, 22)
         root.setSpacing(16)
         root.addWidget(self._scripts_card())
-        root.addWidget(self._network_card())
         root.addWidget(self._files_card())
         root.addWidget(self._archive_card())
         root.addWidget(self._about_card())
@@ -76,26 +75,6 @@ class SettingsPage(QWidget):
         row.addWidget(copy_setup)
         card.body.addLayout(row)
         return card
-
-    def _network_card(self):
-        card = Card("Where the devices are",
-                    "On the lab network a QA instrument answers to its short name. "
-                    "Over the VPN it only answers to its full name, with the mainboard "
-                    "number on the end. Turn this on from home and the right name is "
-                    "used automatically.")
-        self.remote = QCheckBox("Reach QA instruments by their VPN names")
-        self.remote.toggled.connect(self._set_remote)
-        card.body.addWidget(self.remote)
-        self.remote_note = small("", MUTED, 12)
-        self.remote_note.setWordWrap(True)
-        card.body.addWidget(self.remote_note)
-        return card
-
-    def _set_remote(self, on):
-        scripts.set_remote_mode(on)
-        self.win.show_page("settings")       # every page's ssh target just changed
-        self.win.set_busy(False, "Devices will be reached by their VPN names."
-                                 if on else "Devices will be reached by their lab names.")
 
     def _files_card(self):
         card = Card("Files on this Mac", "Everything the app remembers is in your home folder.")
@@ -222,21 +201,6 @@ class SettingsPage(QWidget):
         self.auto_compact.blockSignals(True)
         self.auto_compact.setChecked(bool(self.win.cfg.get("auto_compact", True)))
         self.auto_compact.blockSignals(False)
-
-        on = scripts.remote_mode()
-        self.remote.blockSignals(True)
-        self.remote.setChecked(on)
-        self.remote.blockSignals(False)
-        mapped = [(h, scripts.remote_host_for(h)) for h in scripts.hosts()]
-        mapped = [(h, v) for h, v in mapped if v]
-        if not mapped:
-            self.remote_note.setText("No device has a different VPN name yet. They are "
-                                     "listed in remote_host_for() in the fetch script.")
-        else:
-            lines = ",  ".join(f"{h} → {v}" for h, v in mapped)
-            self.remote_note.setText(
-                (f"In use: {lines}" if on else f"Would use: {lines}")
-                + ".  Everything else is reached the same way either way.")
 
         info = archive.summary(self.win.archive_cap_bytes())
         parts = [f"{human_size(info['total'])} across {info['runs']} archived run"
