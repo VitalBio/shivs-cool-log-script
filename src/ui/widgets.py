@@ -8,18 +8,18 @@ from datetime import datetime, timedelta
 
 from PyQt5.QtWidgets import (
     QButtonGroup, QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-    QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from PyQt5.QtCore import QDateTime, Qt, pyqtSignal
+    QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QDateTime, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import (
-    QBrush, QColor, QFont, QFontDatabase, QPixmap, QTextBlockFormat, QTextCharFormat,
-    QTextCursor)
+    QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPen, QPixmap,
+    QTextBlockFormat, QTextCharFormat, QTextCursor)
 
 from app_info import APP_TITLE, APP_VERSION
 from data import history
 from ui.common import Card, small
 from ui.theme import (
-    CONSOLE_ERROR_BG, CONSOLE_ERROR_FG, CONSOLE_FG, CONSOLE_WARN_BG, CONSOLE_WARN_FG,
-    INK, MUTED, SIDEBAR_MUTED, SUBTLE)
+    ACCENT, ACCENT_SOFT, BORDER, CONSOLE_ERROR_BG, CONSOLE_ERROR_FG, CONSOLE_FG,
+    CONSOLE_WARN_BG, CONSOLE_WARN_FG, INK, MUTED, SIDEBAR_MUTED, SUBTLE)
 
 
 def asset(name):
@@ -287,6 +287,128 @@ class Console(QPlainTextEdit):
         if at_end:                                  # don't yank the view if they scrolled up
             self.moveCursor(QTextCursor.End)
             self.ensureCursorVisible()
+
+
+# ── step bar ──────────────────────────────────────────────────────────────────
+
+class StepBar(QWidget):
+    """The services of a fetch as a row of labelled circles joined by a line.
+
+    One circle per driver, named rather than numbered, because "3 of 5" tells
+    you how far along a fetch is and not which driver is being slow. The row is
+    drawn rather than built from widgets: it is repainted on every step, and the
+    labels come from whatever device type is picked, so the count changes.
+    """
+
+    MIN_D, MAX_D = 40, 64
+    GAP = 18
+
+    def __init__(self):
+        super().__init__()
+        self.labels = []
+        self.current = -1          # -1 nothing started; len(labels) all finished
+        self.setMinimumHeight(self.MAX_D + 8)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_steps(self, labels):
+        self.labels = list(labels)
+        self.current = -1
+        self.update()
+
+    def set_current(self, index):
+        self.current = index
+        self.update()
+
+    def finish(self):
+        self.current = len(self.labels)
+        self.update()
+
+    # -- geometry -------------------------------------------------------------
+
+    def _diameter(self):
+        n = len(self.labels)
+        if n == 0:
+            return self.MAX_D
+        room = (self.width() - (n - 1) * self.GAP) / n
+        return int(max(self.MIN_D, min(self.MAX_D, room)))
+
+    def _centres(self, d):
+        n = len(self.labels)
+        span = n * d + (n - 1) * self.GAP
+        x = (self.width() - span) / 2 + d / 2
+        y = self.height() / 2
+        return [(x + i * (d + self.GAP), y) for i in range(n)]
+
+    # -- painting -------------------------------------------------------------
+
+    def paintEvent(self, _event):
+        if not self.labels:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        d = self._diameter()
+        centres = self._centres(d)
+
+        # Joins first, so the circles sit on top of them.
+        p.setPen(QPen(QColor(BORDER), 3))
+        for i in range(len(centres) - 1):
+            (x1, y), (x2, _) = centres[i], centres[i + 1]
+            done = i < self.current
+            p.setPen(QPen(QColor(ACCENT if done else BORDER), 3))
+            p.drawLine(int(x1 + d / 2), int(y), int(x2 - d / 2), int(y))
+
+        for i, (cx, cy) in enumerate(centres):
+            box = QRectF(cx - d / 2, cy - d / 2, d, d)
+            if i < self.current:
+                self._draw_done(p, box, d)
+            elif i == self.current:
+                self._draw_current(p, box, d, self.labels[i])
+            else:
+                self._draw_waiting(p, box, d, self.labels[i])
+        p.end()
+
+    def _label_font(self, d, text):
+        font = QFont(self.font())
+        font.setBold(True)
+        # CDTR needs to fit the same circle as CC without spilling out of it.
+        font.setPixelSize(max(10, int(d * (0.34 if len(text) > 3 else 0.40))))
+        return font
+
+    def _draw_done(self, p, box, d):
+        p.setPen(QPen(QColor(ACCENT), 3))
+        p.setBrush(QBrush(QColor("#FFFFFF")))
+        p.drawEllipse(box)
+        tick = QPainterPath()
+        c = box.center()
+        tick.moveTo(c.x() - d * 0.17, c.y())
+        tick.lineTo(c.x() - d * 0.04, c.y() + d * 0.14)
+        tick.lineTo(c.x() + d * 0.19, c.y() - d * 0.15)
+        pen = QPen(QColor(ACCENT), max(2.5, d * 0.07))
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(tick)
+
+    def _draw_current(self, p, box, d, text):
+        # A soft ring, so the one in flight reads as the live one across the room.
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor(ACCENT_SOFT)))
+        p.drawEllipse(box.adjusted(-5, -5, 5, 5))
+        p.setBrush(QBrush(QColor(ACCENT)))
+        p.setPen(QPen(QColor(ACCENT), 2))
+        p.drawEllipse(box)
+        p.setPen(QPen(QColor("#FFFFFF")))
+        p.setFont(self._label_font(d, text))
+        p.drawText(box, Qt.AlignCenter, text)
+
+    def _draw_waiting(self, p, box, d, text):
+        p.setPen(QPen(QColor(BORDER), 3))
+        p.setBrush(QBrush(QColor("#FFFFFF")))
+        p.drawEllipse(box)
+        p.setPen(QPen(QColor(MUTED)))
+        p.setFont(self._label_font(d, text))
+        p.drawText(box, Qt.AlignCenter, text)
 
 
 # ── time selector ─────────────────────────────────────────────────────────────

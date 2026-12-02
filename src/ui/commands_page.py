@@ -22,7 +22,7 @@ from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import commands, config, scripts
-from ui.common import Card, mono, pill, reveal, small, title
+from ui.common import Card, host_label, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
 from ui.theme import AMBER, BORDER, INK, MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
@@ -150,7 +150,7 @@ class CommandsPage(QWidget):
         self.host.blockSignals(True)
         self.host.clear()
         for h in scripts.hosts():
-            self.host.addItem(h, h)
+            self.host.addItem(host_label(h), h)
         if wanted:
             idx = self.host.findData(wanted)
             if idx >= 0:

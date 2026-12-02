@@ -21,7 +21,7 @@ from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import config, scripts
-from ui.common import Card, mono, small
+from ui.common import Card, host_label, mono, small
 from ui.runner import ProcRunner
 from ui.theme import MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
@@ -93,7 +93,7 @@ class LivePage(QWidget):
         self.host.blockSignals(True)
         self.host.clear()
         for h in scripts.hosts():
-            self.host.addItem(h, h)
+            self.host.addItem(host_label(h), h)
         if wanted:
             idx = self.host.findData(wanted)
             if idx >= 0:

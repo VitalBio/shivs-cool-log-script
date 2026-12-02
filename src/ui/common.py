@@ -54,6 +54,25 @@ def human_size(n):
         n /= 1024.0
     return f"{n:.1f} GB"
 
+def driver_label(service):
+    """"conductor-integrated.service" -> "CDTR". What goes inside a step circle.
+
+    Only the leading word matters: the rest is which build it is, so
+    cc-driver-qa-cc-1c and cc-driver-integrated are both the CC driver and
+    should look it. Conductor is shortened because it shares a 50px circle with
+    CC and HT, and at that size the full word is either unreadable or forces
+    every other label smaller.
+    """
+    name = service[: -len(".service")] if service.endswith(".service") else service
+    head = name.split("-driver", 1)[0] if "-driver" in name else name.split("-", 1)[0]
+    return {"conductor": "CDTR"}.get(head, head.upper())
+
+
+def host_label(host):
+    """Device names read better upright in the UI; ssh still gets the real one."""
+    return (host or "").upper()
+
+
 def natural(text):
     """Sort key that orders numbers numerically: tbox-2 before tbox-10."""
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", (text or "").lower())]

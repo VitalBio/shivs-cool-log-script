@@ -10,16 +10,17 @@ import time
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
-    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QProgressBar,
-    QPushButton, QVBoxLayout, QWidget)
+    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton,
+    QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import archive, scripts
-from ui.common import Card, hline, human_size, mono, reveal, small
+from ui.common import (Card, driver_label, hline, host_label, human_size, mono,
+                       reveal, small)
 from ui.runner import ProcRunner
 from ui.theme import MUTED, RED, SUBTLE
-from ui.widgets import Console, PageHeader, StatCard, TimeSelector
+from ui.widgets import Console, PageHeader, StatCard, StepBar, TimeSelector
 
 OTHER = "+ other device…"
 
@@ -124,15 +125,13 @@ class FetchPage(QWidget):
         # is happening rather than browsed.
         card = Card()
 
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(8)
-        self.progress.hide()
-        card.body.addWidget(self.progress)
-
+        self.steps = StepBar()
+        card.body.addSpacing(6)
+        card.body.addWidget(self.steps)
         self.step = small("", MUTED, 12)
-        self.step.hide()
+        self.step.setAlignment(Qt.AlignCenter)
         card.body.addWidget(self.step)
+        card.body.addSpacing(4)
 
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -199,7 +198,7 @@ class FetchPage(QWidget):
         self.host.clear()
         for h in ordered:
             when = seen.get(h)
-            self.host.addItem(f"{h}" + (f"   ·   {when:%b %-d, %H:%M}" if when else ""), h)
+            self.host.addItem(host_label(h) + (f"   ·   {when:%b %-d, %H:%M}" if when else ""), h)
         self.host.addItem(OTHER, OTHER)
         if wanted:
             idx = self.host.findData(wanted)
@@ -229,9 +228,10 @@ class FetchPage(QWidget):
             idx = self.type.findData(default)
             if idx >= 0:
                 self.type.setCurrentIndex(idx)
-            note = f"{host} normally uses '{default}' — {scripts.short_services(default)}."
+            note = (f"{host_label(host)} normally uses '{default}' — "
+                    f"{scripts.short_services(default)}.")
         elif host:
-            note = f"No default services set for {host}; pick the ones you want."
+            note = f"No default services set for {host_label(host)}; pick the ones you want."
         else:
             note = ""
         # A QA instrument is reached by a longer name than the one you picked;
@@ -239,6 +239,17 @@ class FetchPage(QWidget):
         if host and scripts.ssh_name_for(host):
             note += f"   Reached as {scripts.ssh_target(host)}"
         self.services_note.setText(note)
+        self._show_steps()
+
+    def _show_steps(self):
+        """Draw the circles for whatever is selected, before anything runs, so
+        the panel says what a fetch is going to do rather than sitting empty."""
+        device_type = self.type.currentData()
+        labels = [driver_label(s) for s in scripts.services_for(device_type)] \
+            if device_type else []
+        self.steps.set_steps(labels)
+        if labels and not self.runner.running():
+            self.step.setText("")
         self._preview()
 
     def _ask_for_host(self):
@@ -262,7 +273,7 @@ class FetchPage(QWidget):
         if runs:
             newest = runs[0]
             self.stat_last.set(newest.at.strftime("%H:%M"), "",
-                               f"{newest.host} · {newest.at:%b %-d}")
+                               f"{host_label(newest.host)} · {newest.at:%b %-d}")
         else:
             self.stat_last.set("—", "", "nothing pulled yet")
         today = [r for r in runs if r.day == datetime.now().date()]
@@ -349,11 +360,9 @@ class FetchPage(QWidget):
         self.result.setText("")
         self.open_btn.hide()
         self._last_run_dir = ""
-        self.progress.setMaximum(max(len(scripts.services_for(device_type)), 1))
-        self.progress.setValue(0)
-        self.progress.show()
+        self.steps.set_steps([driver_label(s) for s in scripts.services_for(device_type)])
+        self.steps.set_current(0)
         self.step.setText("Connecting…")
-        self.step.show()
         self._set_busy(True, f"Fetching from {host}…")
         self.runner.start(argv, want_run_dir=True,
                           env_extra={"GL_SOURCE": "ui", "GL_PROGRESS": "1"})
@@ -388,25 +397,22 @@ class FetchPage(QWidget):
         except ValueError:
             return
         service = parts[3]
-        self.progress.setMaximum(max(total, 1))
-        self.progress.setValue(done)
         if service == "-":
-            self.step.setText(f"{total} of {total} — finishing up")
+            self.steps.finish()
+            self.step.setText("Finishing up…")
             return
-        # "cc-driver-integrated.service" is not what anyone calls it.
-        short = service[: -len(".service")] if service.endswith(".service") else service
-        for suffix in ("-integrated", "-driver"):
-            if short.endswith(suffix):
-                short = short[: -len(suffix)]
-        self.step.setText(f"{done + 1} of {total} — {short}")
+        self.steps.set_current(done)
+        self.step.setText(f"Collecting {driver_label(service)} — "
+                          f"{done + 1} of {total}")
 
     def _on_finished(self, code, run_dir):
         if self._partial:
             self.console.append_text(self._partial + "\n")
             self._partial = ""
         self.console.flush()
-        self.progress.hide()
-        self.step.hide()
+        self.step.setText("")
+        if code == 0 and run_dir:
+            self.steps.finish()
         self.details_btn.show()
         self._set_busy(False)
         pending, self._pending = self._pending, None

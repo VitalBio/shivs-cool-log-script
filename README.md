@@ -174,8 +174,9 @@ range: a preset, a number of minutes, or two timestamps. A label and a Jira
 ticket are optional; fill in the ticket and the run is attached as soon as it
 lands.
 
-A progress bar fills as each service is collected, with the one it's on named
-underneath. When it finishes you get the folder it saved to and **Open folder**,
+A row of circles — one per driver, CC / HT / IA / CH / CDTR — shows the fetch
+working through them: the one in flight filled in, the finished ones ticked, and
+a line underneath naming the current one. When it finishes you get the folder it saved to and **Open folder**,
 which shows it in Finder. The script's own output is behind **Show output** —
 folded away normally, opened automatically if the fetch fails.
 

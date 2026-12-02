@@ -18,8 +18,8 @@ from PyQt5.QtGui import QBrush, QColor, QTextCharFormat
 from app_info import APP_TITLE
 from data import archive, history, scripts
 from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
-                       TwoLineDelegate, hline, human_size, make_table, mono, natural,
-                       reset_rows, reveal, search_box, small, title)
+                       TwoLineDelegate, hline, host_label, human_size, make_table, mono,
+                       natural, reset_rows, reveal, search_box, small, title)
 from ui.runner import ProcRunner
 from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
@@ -132,7 +132,7 @@ class HistoryPage(QWidget):
             lay = QHBoxLayout(row)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(8)
-            name = small(host, INK, 12)
+            name = small(host_label(host), INK, 12)
             lay.addWidget(name, 1)
             bar = QWidget()
             bar.setFixedHeight(6)
@@ -248,7 +248,7 @@ class HistoryPage(QWidget):
         self.host_filter.clear()
         self.host_filter.addItem(ALL_HOSTS, None)
         for h in sorted({r.host for r in runs if r.host}):
-            self.host_filter.addItem(h, h)
+            self.host_filter.addItem(host_label(h), h)
         if wanted:
             idx = self.host_filter.findData(wanted)
             if idx >= 0:
@@ -280,7 +280,7 @@ class HistoryPage(QWidget):
             if run.nick:
                 sub += f"  ·  {run.nick}"
             device = SortItem("", key=natural(run.host))
-            device.setData(TOP_ROLE, run.host or "?")
+            device.setData(TOP_ROLE, host_label(run.host) or "?")
             device.setData(SUB_ROLE, sub)
             self.table.setItem(row, 1, device)
             self.table.setItem(row, 2, SortItem(detail, key=detail))
@@ -329,7 +329,8 @@ class HistoryPage(QWidget):
             self._set_detail_enabled(False)
             return
 
-        self.d_title.setText(f"{run.host}  ·  {run.type or 'services not recorded'}"
+        self.d_title.setText(f"{host_label(run.host)}  ·  "
+                             f"{run.type or 'services not recorded'}"
                              + (f"  ·  {run.nick}" if run.nick else ""))
         self.d_where.setText(run.path() or f"{run.run_dir}  (no longer on disk)")
         since, until = run.replay_window()

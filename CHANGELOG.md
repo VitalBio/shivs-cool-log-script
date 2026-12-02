@@ -2,10 +2,14 @@
 
 ## v3.2.0
 
-- **A fetch shows a progress bar instead of a wall of text.** It fills as each
-  service is collected, with a line underneath naming the one it is on —
-  *3 of 5 — ia*. When it finishes you get **Logs saved to …** and **Open
-  folder**, which is what anyone actually wanted from that panel.
+- **A fetch shows its drivers as steps instead of a wall of text.** A row of
+  circles — CC, HT, IA, CH, CDTR — the one in flight filled in, the finished
+  ones ticked, with a line underneath saying which it is on. The row matches
+  whichever device type is picked, and it's drawn before you start so the panel
+  says what a fetch is going to do. When it finishes you get **Logs saved to …**
+  and **Open folder**, which is what anyone wanted from that panel.
+- **Device names read in capitals** — CHERRY, PROTO-0028 — in the pickers, in
+  History and on the cards. Only on screen; ssh still gets the real name.
 - The script's own output is still there behind **Show output**, folded away
   because a successful fetch says the same thing five times. A fetch that
   **fails opens it by itself**, because then it is the only thing worth reading.
