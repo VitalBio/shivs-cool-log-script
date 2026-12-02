@@ -108,7 +108,7 @@ class SettingsPage(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.auto_compact = QCheckBox("Compress the oldest runs once the archive passes")
+        self.auto_compact = QCheckBox("Keep at most this much plain text, compress older runs")
         self.auto_compact.toggled.connect(self._set_auto_compact)
         row.addWidget(self.auto_compact)
         self.cap = QSpinBox()
@@ -203,14 +203,17 @@ class SettingsPage(QWidget):
         self.auto_compact.blockSignals(False)
 
         info = archive.summary(self.win.archive_cap_bytes())
-        parts = [f"{human_size(info['total'])} across {info['runs']} archived run"
-                 f"{'s' if info['runs'] != 1 else ''}",
-                 f"{human_size(info['plain_bytes'])} of it still plain text"]
+        b = archive.disk_breakdown()
+        parts = [f"{human_size(b['on_disk'])} on disk",
+                 f"{human_size(b['plain'])} plain text"]
+        if b["packed"]:
+            parts.append(f"{human_size(b['packed'])} compressed, holding "
+                         f"{human_size(b['held'])}")
         if info["to_compress"]:
             parts.append(f"{info['to_compress']} run"
-                         f"{'s' if info['to_compress'] != 1 else ''} can be compressed")
-        else:
-            parts.append("nothing left to compress")
+                         f"{'s' if info['to_compress'] != 1 else ''} still to compress")
+        elif b["saved"]:
+            parts.append(f"{human_size(b['saved'])} saved so far")
         self.archive_note.setText("  ·  ".join(parts))
         self.compact_btn.setEnabled(bool(info["to_compress"]) and not self.win._compacting)
         self.auto.blockSignals(True)

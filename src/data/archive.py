@@ -90,6 +90,41 @@ def total_size():
     return total
 
 
+def disk_breakdown():
+    """Plain text, compressed, and what the compressed part holds — across both
+    today's logs and the archive.
+
+    One implementation, because the Fetch page and Settings were otherwise free
+    to disagree about what "size" means. OLD_LOGS sits inside the home folder,
+    so the roots are listed explicitly rather than walked from the top: walking
+    both counts the archive twice, which is a very easy mistake to make here.
+    """
+    roots = []
+    try:
+        roots += [os.path.join(scripts.LOG_ROOT, d) for d in os.listdir(scripts.LOG_ROOT)
+                  if d.startswith("LOGS_")]
+    except OSError:
+        pass
+    roots.append(old_logs_dir())
+
+    plain = packed = held = 0
+    for root in roots:
+        for dirpath, _, files in os.walk(root):
+            for name in files:
+                path = os.path.join(dirpath, name)
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    continue
+                if name.endswith(SUFFIX):
+                    packed += size
+                    held += original_size(path)
+                else:
+                    plain += size
+    return {"plain": plain, "packed": packed, "held": held,
+            "on_disk": plain + packed, "saved": max(0, held - packed)}
+
+
 def summary(cap_bytes=None):
     """What Settings shows.
 

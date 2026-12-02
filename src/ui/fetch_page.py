@@ -6,7 +6,6 @@ It builds exactly the `gl …` line the terminal would, shows it, and runs it �
 the page is also a way to learn the command.
 """
 
-import os
 import time
 from datetime import datetime
 
@@ -16,7 +15,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
-from data import scripts
+from data import archive, scripts
 from ui.common import Card, hline, human_size, mono, reveal, small
 from ui.runner import ProcRunner
 from ui.theme import MUTED, RED, SUBTLE
@@ -48,7 +47,7 @@ class FetchPage(QWidget):
         stats.setSpacing(14)
         self.stat_last = StatCard("Last pull", "◷")
         self.stat_today = StatCard("Runs today", "▣")
-        self.stat_disk = StatCard("Logs on disk", "▤")
+        self.stat_disk = StatCard("Uncompressed logs", "▤")
         for card in (self.stat_last, self.stat_today, self.stat_disk):
             stats.addWidget(card, 1)
         root.addLayout(stats)
@@ -120,7 +119,7 @@ class FetchPage(QWidget):
 
     def _run_card(self):
         card = Card("Output", "What the script is printing, as it prints it.")
-        self.console = Console("Nothing yet — pick a device and press Fetch logs.")
+        self.console = Console("Nothing yet — pick a device and press Fetch logs.", wrap=True)
         card.body.addWidget(self.console, 1)
 
         row = QHBoxLayout()
@@ -242,33 +241,25 @@ class FetchPage(QWidget):
         self.stat_disk.set(*self._disk_summary())
 
     def _disk_summary(self):
-        """How much is on disk. Walking the whole log tree is quick once the OS
-        has it cached and slow when it hasn't, so the answer is kept for a minute."""
+        """Plain-text logs only.
+
+        The compressed part is deliberately not counted here. Including it made
+        this read 5.8 GB against a 5 GB limit, which looks like compression had
+        stopped working when in fact it had just finished. Settings has the full
+        picture; this is the number the limit is about.
+
+        Walking the tree is quick once the OS has it cached and slow when it
+        hasn't, so the answer is kept for a minute.
+        """
         now = time.monotonic()
         if self._disk_cache and now - self._disk_cache[0] < 60:
             return self._disk_cache[1]
-        answer = self._disk_walk()
+        breakdown = archive.disk_breakdown()
+        value, _, unit = human_size(breakdown["plain"]).partition(" ")
+        note = "older runs are compressed" if breakdown["packed"] else "including OLD_LOGS"
+        answer = (value, unit, note)
         self._disk_cache = (now, answer)
         return answer
-
-    def _disk_walk(self):
-        total = 0
-        for root_name in ("", scripts.ARCHIVE_DIR):
-            root = os.path.join(scripts.LOG_ROOT, root_name) if root_name else scripts.LOG_ROOT
-            try:
-                days = [d for d in os.listdir(root) if d.startswith("LOGS_")]
-            except OSError:
-                continue
-            for d in days:
-                for dirpath, _, files in os.walk(os.path.join(root, d)):
-                    for f in files:
-                        try:
-                            total += os.path.getsize(os.path.join(dirpath, f))
-                        except OSError:
-                            pass
-        text = human_size(total)
-        value, _, unit = text.partition(" ")
-        return value, unit, "including OLD_LOGS"
 
     # ── the command line ──────────────────────────────────────────────────────
 

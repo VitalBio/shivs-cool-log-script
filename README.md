@@ -489,8 +489,17 @@ at all — it asks the device again. Attaching one to Jira unpacks a copy first,
 so what lands on the ticket is previewable `.txt`, not a `.gz` nobody can read
 in the browser.
 
-Turn it off, or change the limit, in Settings → Archived logs. This is a feature
-of the window; `gl` on its own archives but doesn't compress.
+The limit is on **plain text**, not on the total. Once the oldest runs are
+gzipped the compressed part still takes a little room on top — here, 5.1 GB of
+text plus 716 MB holding another 12 GB. So the total settles slightly above the
+limit and stays there, which is the job done rather than a job outstanding.
+
+The Fetch page's **Uncompressed logs** tile is the number the limit is about.
+Settings → Archived logs has the whole picture: on disk, plain, compressed, and
+how much has been saved.
+
+Turn it off, or change the limit, there too. This is a feature of the window;
+`gl` on its own archives but doesn't compress.
 
 ---
 
