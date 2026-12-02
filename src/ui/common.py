@@ -283,6 +283,11 @@ class Card(QFrame):
     def __init__(self, title_text=None, subtitle=None, right=(), margins=(18, 16, 18, 16)):
         super().__init__()
         self.setObjectName("card")
+        # Minimum, not Preferred: a card may grow to fill a page, but it must not
+        # be squeezed below what it holds. Squeezed, a grid of rows doesn't clip
+        # -- it crushes every row to a few pixels and they draw over each other,
+        # which reads as corruption rather than as "this window is too short".
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(*margins)
         self.body.setSpacing(10)
@@ -294,6 +299,7 @@ class Card(QFrame):
             text.addWidget(self.title)
             if subtitle is not None:
                 self.subtitle = small(subtitle, MUTED, 12)
+                self.subtitle.setWordWrap(True)     # or a long one runs off the card
                 text.addWidget(self.subtitle)
             head.addLayout(text, 1)
             for w in right:

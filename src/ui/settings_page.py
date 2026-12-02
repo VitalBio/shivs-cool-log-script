@@ -11,12 +11,12 @@ import os
 
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QGridLayout, QHBoxLayout, QMessageBox, QPushButton,
-    QVBoxLayout, QWidget)
+    QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE, APP_VERSION, INSTALL_CMD, REPO
-from data import commands, history, scripts
-from ui.common import Card, hline, mono, reveal, small
+from data import archive, commands, config, history, scripts
+from ui.common import Card, hline, human_size, mono, reveal, small
 from ui.theme import MUTED, RED, SUBTLE
 from ui.widgets import PageHeader
 
@@ -29,16 +29,30 @@ class SettingsPage(QWidget):
         self.win = window
         self.setObjectName("page")
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(28, 24, 28, 22)
-        root.setSpacing(16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(28, 24, 28, 0)
+        outer.setSpacing(16)
         self.header = PageHeader("Settings")
-        root.addWidget(self.header)
+        outer.addWidget(self.header)
 
+        # Four cards no longer fit a short window, and a squashed grid overlaps
+        # its own rows rather than clipping, which looks like corruption.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("page")
+        root = QVBoxLayout(inner)
+        root.setContentsMargins(0, 0, 8, 22)
+        root.setSpacing(16)
         root.addWidget(self._scripts_card())
         root.addWidget(self._files_card())
+        root.addWidget(self._archive_card())
         root.addWidget(self._about_card())
         root.addStretch(1)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
 
     # ── cards ─────────────────────────────────────────────────────────────────
 
@@ -81,6 +95,42 @@ class SettingsPage(QWidget):
         row.addWidget(scan)
         card.body.addLayout(row)
         return card
+
+    def _archive_card(self):
+        card = Card("Archived logs",
+                    "Journald text compresses about 34 times over, so old runs are "
+                    "gzipped rather than deleted. Nothing leaves your Mac, and a "
+                    "compressed run still shows in History and still re-downloads.")
+        self.archive_note = small("", MUTED, 12)
+        self.archive_note.setWordWrap(True)
+        card.body.addWidget(self.archive_note)
+        card.body.addWidget(hline())
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.auto_compact = QCheckBox("Compress the oldest runs once the archive passes")
+        self.auto_compact.toggled.connect(self._set_auto_compact)
+        row.addWidget(self.auto_compact)
+        self.cap = QSpinBox()
+        self.cap.setRange(1, 500)
+        self.cap.setSuffix("  GB")
+        self.cap.setFixedWidth(110)
+        self.cap.valueChanged.connect(self._set_cap)
+        row.addWidget(self.cap)
+        row.addStretch(1)
+        self.compact_btn = QPushButton("Compress now")
+        self.compact_btn.clicked.connect(lambda: self.win._compact_archive(manual=True))
+        row.addWidget(self.compact_btn)
+        card.body.addLayout(row)
+        return card
+
+    def _set_auto_compact(self, on):
+        self.win.cfg["auto_compact"] = bool(on)
+        config.save(self.win.cfg)
+
+    def _set_cap(self, value):
+        self.win.cfg["archive_cap_gb"] = int(value)
+        config.save(self.win.cfg)
 
     def _about_card(self):
         card = Card(f"{APP_TITLE} {APP_VERSION}", REPO)
@@ -144,6 +194,25 @@ class SettingsPage(QWidget):
         ])
         n = len(self.win.runs)
         self.backfill_note.setText(f"{n} run{'s' if n != 1 else ''} recorded.")
+
+        self.cap.blockSignals(True)
+        self.cap.setValue(int(self.win.cfg.get("archive_cap_gb", archive.DEFAULT_CAP_GB)))
+        self.cap.blockSignals(False)
+        self.auto_compact.blockSignals(True)
+        self.auto_compact.setChecked(bool(self.win.cfg.get("auto_compact", True)))
+        self.auto_compact.blockSignals(False)
+
+        info = archive.summary(self.win.archive_cap_bytes())
+        parts = [f"{human_size(info['total'])} across {info['runs']} archived run"
+                 f"{'s' if info['runs'] != 1 else ''}",
+                 f"{human_size(info['plain_bytes'])} of it still plain text"]
+        if info["to_compress"]:
+            parts.append(f"{info['to_compress']} run"
+                         f"{'s' if info['to_compress'] != 1 else ''} can be compressed")
+        else:
+            parts.append("nothing left to compress")
+        self.archive_note.setText("  ·  ".join(parts))
+        self.compact_btn.setEnabled(bool(info["to_compress"]) and not self.win._compacting)
         self.auto.blockSignals(True)
         self.auto.setChecked(self.win.auto_update())
         self.auto.blockSignals(False)

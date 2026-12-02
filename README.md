@@ -466,6 +466,28 @@ next pull. To archive today's folder early:
 gl archive
 ```
 
+### When the archive gets big
+
+Journald text compresses about **34 times over**, so The Lore Keeper gzips old
+runs rather than deleting them. Nothing is ever removed and nothing moves: a
+compressed run is the same folder, with `.txt.gz` in place of `.txt`.
+
+Once `~/OLD_LOGS` holds more than the limit in Settings (5 GB by default), the
+oldest runs are compressed in the background until the plain-text part fits
+under it. The most recent archived runs stay as plain text, since those are the
+ones people open again. A 17 GB archive takes about 75 seconds and comes out
+around 5.7 GB — 5 GB of readable text plus everything else, still all there.
+
+A compressed run behaves exactly like any other: it shows in History with its
+real size and the amount of log it holds, its timestamps still read, **Show in
+Finder** still opens it, and **Re-download this window** doesn't touch the files
+at all — it asks the device again. Attaching one to Jira unpacks a copy first,
+so what lands on the ticket is previewable `.txt`, not a `.gz` nobody can read
+in the browser.
+
+Turn it off, or change the limit, in Settings → Archived logs. This is a feature
+of the window; `gl` on its own archives but doesn't compress.
+
 ---
 
 ## Configuration

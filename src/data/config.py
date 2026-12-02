@@ -26,6 +26,8 @@ CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
 DEFAULTS = {
     "auto_update": True,     # check, download, then ask. Never installs on its own.
+    "archive_cap_gb": 5,     # compress archived runs once OLD_LOGS passes this
+    "auto_compact": True,
 }
 
 

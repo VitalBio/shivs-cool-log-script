@@ -3,6 +3,7 @@ The main window: the sidebar, the pages, and the few things they all share —
 the history they read from, the status line, Jira uploads, and update checks.
 """
 
+import os
 import time
 
 from PyQt5.QtWidgets import (
@@ -11,10 +12,10 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import QByteArray, QThreadPool, QTimer
 
 from app_info import APP_TITLE, APP_VERSION, INSTALL_CMD
-from data import commands, config, history, scripts
+from data import archive, commands, config, history, scripts
 from ui import updates as ota
 from ui.commands_page import CommandsPage
-from ui.common import Task
+from ui.common import Task, human_size
 from ui.fetch_page import FetchPage
 from ui.history_page import HistoryPage
 from ui.live_page import LivePage
@@ -73,6 +74,8 @@ class MainWindow(QMainWindow):
         self._asking = False
         self._updating = False
         self._snooze_until = 0.0
+        self._compacting = False
+        self._closing = False
 
         commands.tidy_stale_local()
         # Ask the scripts everything once, off the UI thread. Without this the
@@ -96,6 +99,7 @@ class MainWindow(QMainWindow):
         self.ota_timer.start(5 * 60 * 1000)
         QTimer.singleShot(1200, lambda: self.check_for_update(manual=False))
         QTimer.singleShot(700, self._sync_scripts)
+        QTimer.singleShot(2500, self._compact_archive)
 
         missing = scripts.missing()
         if missing:
@@ -156,6 +160,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         """Don't leave an ssh running after the window is gone."""
+        self._closing = True      # a compaction in flight stops between runs
         for page in self.pages.values():
             runner = getattr(page, "runner", None)
             if runner is not None:
@@ -212,16 +217,22 @@ class MainWindow(QMainWindow):
 
     # ── Jira ──────────────────────────────────────────────────────────────────
 
-    def attach_to_jira(self, ticket, run_dir, console, result_label):
-        """Hand a run to `glj`, which does the uploading and the size arithmetic."""
+    def attach_to_jira(self, ticket, run_dir, console, result_label, path=None):
+        """Hand a run to `glj`, which does the uploading and the size arithmetic.
+
+        `path` is what glj is given, when that differs from the run itself — a
+        compressed run is unpacked to a temp folder first. `run_dir` is still
+        what the ticket is recorded against, so History credits the real run.
+        """
         if self.jira.running():
             QMessageBox.information(self, APP_TITLE, "An upload is already running.")
             return
         script = scripts.jira_script()
         if not script:
             return
-        self._jira_pending = (ticket, run_dir, console, result_label)
-        console.append_text(f"\n$ glj {ticket} {run_dir} --yes\n\n")
+        target = path or run_dir
+        self._jira_pending = (ticket, run_dir, console, result_label, path)
+        console.append_text(f"\n$ glj {ticket} {target} --yes\n\n")
         self.set_busy(True, f"Attaching to {ticket}…")
 
         try:
@@ -231,14 +242,18 @@ class MainWindow(QMainWindow):
             pass
         self.jira.output.connect(console.append_text)
         self.jira.finished.connect(self._jira_finished)
-        self.jira.start([script, ticket, run_dir, "--yes"])
+        self.jira.start([script, ticket, target, "--yes"])
 
     def _jira_finished(self, code, _run_dir):
         pending, self._jira_pending = self._jira_pending, None
         if not pending:
             return
-        ticket, run_dir, console, result_label = pending
+        ticket, run_dir, console, result_label, temp = pending
         console.flush()
+        if temp:
+            # The unpacked copy was only ever for the upload.
+            import shutil
+            shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
         if code == 0:
             history.set_ticket(run_dir, ticket)
             self.reload_history()
@@ -407,6 +422,68 @@ class MainWindow(QMainWindow):
             "It updates the shell scripts and this app together.")
 
     # ── the shell scripts underneath ──────────────────────────────────────────
+
+    # ── keeping the archive down ──────────────────────────────────────────────
+
+    def archive_cap_bytes(self):
+        return int(self.cfg.get("archive_cap_gb", archive.DEFAULT_CAP_GB)) * (1 << 30)
+
+    def _compact_archive(self, manual=False):
+        """Gzip the oldest archived runs until OLD_LOGS fits under the cap.
+
+        Off the UI thread and started a couple of seconds in, so a window that
+        opens on a 17GB archive is usable while it works. Nothing is deleted and
+        nothing moves: a compressed run is the same folder with smaller files in
+        it, so History and Finder are unaffected.
+        """
+        if self._compacting or (not manual and not self.cfg.get("auto_compact", True)):
+            return
+        cap = self.archive_cap_bytes()
+        targets = archive.plan(cap)
+        if not targets:
+            if manual:
+                self.set_busy(False, "Nothing to compress — the archive is already "
+                                     "under the limit.")
+            return
+
+        self._compacting = True
+        self.set_busy(True, f"Compressing {len(targets)} archived run"
+                            f"{'s' if len(targets) != 1 else ''}…")
+
+        def work():
+            return archive.compact(cap, should_stop=lambda: self._closing)
+
+        def done(result):
+            self._compacting = False
+            self.pages["settings"].refresh()
+            self._warm_coverage()
+            if not result["files"]:
+                self.set_busy(False, "")
+                return
+            saved = human_size(result["saved"])
+            self.set_busy(False, f"Compressed {result['runs']} archived run"
+                                 f"{'s' if result['runs'] != 1 else ''}, freeing {saved}. "
+                                 f"They are still in History and still re-downloadable.")
+
+        def failed(exc):
+            self._compacting = False
+            self.set_busy(False, f"Couldn't compress the archive: {exc}")
+
+        self._run(work, done, on_error=failed, pool=self.net_pool)
+
+    def _warm_coverage(self):
+        """Read each newly compressed run's span once, here, rather than making
+        someone wait for it the first time they click the row."""
+        runs = list(self.runs)
+
+        def work():
+            return history.warm_coverage(runs, should_stop=lambda: self._closing)
+
+        def done(count):
+            if count:
+                self.reload_history()
+
+        self._run(work, done, on_error=lambda _e: None, pool=self.net_pool)
 
     def _sync_scripts(self):
         """Bring the scripts in the home folder up to the ones this app carries.

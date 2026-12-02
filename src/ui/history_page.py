@@ -6,6 +6,7 @@ three weeks later still means the ten minutes you were looking at then. The
 calendar on the left is the way through a few hundred of them.
 """
 
+import os
 from datetime import date
 
 from PyQt5.QtWidgets import (
@@ -15,7 +16,7 @@ from PyQt5.QtCore import QDate, Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QTextCharFormat
 
 from app_info import APP_TITLE
-from data import history, scripts
+from data import archive, history, scripts
 from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
                        TwoLineDelegate, hline, human_size, make_table, mono, natural,
                        reset_rows, reveal, search_box, small, title)
@@ -284,6 +285,8 @@ class HistoryPage(QWidget):
             self.table.setItem(row, 3, ticket)
             if run.exists():
                 files = f"{len(run.files())} · {human_size(run.size())}"
+                if run.compressed():
+                    files += "  ↓"           # gzipped; the detail panel says so
             else:
                 files = "deleted"
             self.table.setItem(row, 4, SortItem(files, key=run.size() if run.exists() else -1))
@@ -331,6 +334,10 @@ class HistoryPage(QWidget):
             notes.append(f"⚠ {run.host}'s clock looks about {abs(skew):.0f} minutes "
                          f"{'ahead of' if skew > 0 else 'behind'} this Mac, so a re-download "
                          f"of this window may be shifted by that much.")
+        if run.exists() and run.compressed():
+            notes.append(f"Compressed to save room — {human_size(run.size())} on disk, "
+                         f"{human_size(run.original_size())} of log. Everything here "
+                         f"still works; attaching to Jira unpacks it first.")
         empty = run.empty_files() if run.exists() else []
         if empty:
             notes.append(f"{len(empty)} of {len(run.files())} files are empty.")
@@ -355,10 +362,24 @@ class HistoryPage(QWidget):
         ticket, ok = QInputDialog.getText(self, "Attach to Jira",
                                           "Ticket key or a pasted link:", text=run.ticket)
         ticket = (ticket or "").strip()
-        if ok and ticket:
-            self.console.show()
-            self.console.clear()
-            self.win.attach_to_jira(ticket, run.run_dir, self.console, None)
+        if not (ok and ticket):
+            return
+        self.console.show()
+        self.console.clear()
+        path = None
+        if run.compressed():
+            # glj uploads .txt files so Jira can preview them in the browser.
+            # A .gz would attach fine and be unreadable without downloading it,
+            # so unpack a copy and hand that over instead.
+            import tempfile
+            path = tempfile.mkdtemp(prefix="lorekeeper-attach-")
+            self.console.append_text("Unpacking the compressed run first…\n")
+            written = archive.expand_run(run.path(), os.path.join(path, run.host))
+            if not written:
+                self.console.append_text("Couldn't unpack it.\n")
+                return
+            path = os.path.join(path, run.host)
+        self.win.attach_to_jira(ticket, run.run_dir, self.console, None, path=path)
 
     # ── re-downloading ────────────────────────────────────────────────────────
 

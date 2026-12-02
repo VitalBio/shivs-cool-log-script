@@ -15,7 +15,7 @@ import os
 import re
 from datetime import datetime, timedelta
 
-from data import scripts
+from data import archive, scripts
 
 HISTORY_FILE = os.path.join(scripts.LOG_ROOT, ".gl_history.jsonl")
 
@@ -97,21 +97,33 @@ class Run:
         return bool(self.path())
 
     def files(self):
+        """The log files, compressed or not. A gzipped run is still a run."""
         if self._files is None:
             root = self.path()
             self._files = sorted(
-                (os.path.join(root, f) for f in os.listdir(root) if f.endswith(".txt"))
+                os.path.join(root, f) for f in os.listdir(root)
+                if f.endswith(".txt") or f.endswith(".txt" + archive.SUFFIX)
             ) if root else []
         return self._files
 
+    def compressed(self):
+        return any(f.endswith(archive.SUFFIX) for f in self.files())
+
     def size(self):
+        """What it takes up on disk now."""
         return sum(os.path.getsize(f) for f in self.files() if os.path.exists(f))
+
+    def original_size(self):
+        """What it holds — the same as size() until it has been compressed."""
+        return sum(archive.original_size(f) for f in self.files())
 
     def drivers(self):
         """"cc, conductor" — taken from the file names, which is how the menu does it."""
         out = []
         for f in self.files():
             name = os.path.basename(f)
+            if name.endswith(archive.SUFFIX):
+                name = name[: -len(archive.SUFFIX)]
             prefix = self.host_short + "_"
             name = name[len(prefix):] if name.startswith(prefix) else name
             name = name.split("_log_")[0]
@@ -119,8 +131,13 @@ class Run:
         return ", ".join(out)
 
     def empty_files(self):
-        """Files that came back with nothing in them — usually a service that isn't running."""
-        return [f for f in self.files() if os.path.exists(f) and os.path.getsize(f) == 0]
+        """Files that came back with nothing in them — usually a service that isn't running.
+
+        Measured uncompressed: compression is skipped for empty files, but a run
+        gzipped by an older rule could still hold one.
+        """
+        return [f for f in self.files()
+                if os.path.exists(f) and archive.original_size(f) == 0]
 
     # -- the window the device actually gave us ------------------------------
 
@@ -130,17 +147,44 @@ class Run:
         This is the honest answer to "what is in these files", which can differ from
         the window asked for: the Mac's clock and the device's may not agree, and a
         quiet device simply has no line at the end of the window.
+
+        Worked out once and then remembered in the history file. A gzip stream
+        can't be seeked, so finding the last line of a compressed run means
+        decompressing all of it — about a second for a big one, which is a lot
+        to pay every time a row is clicked and nothing to pay once.
         """
-        if self._cover is None:
-            first = last = None
-            for f in self.files():
-                a, b = _file_span(f)
-                if a and (first is None or a < first):
-                    first = a
-                if b and (last is None or b > last):
-                    last = b
-            self._cover = (first, last)
+        if self._cover is not None:
+            return self._cover
+        stored = self._stored_coverage()
+        if stored is not None:
+            self._cover = stored
+            return self._cover
+
+        first = last = None
+        for f in self.files():
+            a, b = _file_span(f)
+            if a and (first is None or a < first):
+                first = a
+            if b and (last is None or b > last):
+                last = b
+        self._cover = (first, last)
+        if self.files():        # don't record an answer for a folder that's gone
+            set_coverage(self.run_dir, first, last)
         return self._cover
+
+    def _stored_coverage(self):
+        """What an earlier look recorded, or None if it was never looked at."""
+        if "cover" not in self.rec:
+            return None
+
+        def parse(value):
+            try:
+                return datetime.strptime(value, ISO_FMT) if value else None
+            except (TypeError, ValueError):
+                return None
+
+        first, last = self.rec["cover"]
+        return parse(first), parse(last)
 
     def skew_minutes(self):
         """Roughly how far the device clock sits from this Mac's, or None if unknowable.
@@ -199,11 +243,26 @@ class Run:
 
 
 def _file_span(path):
-    """The first and last journald timestamps in one log file, without reading it all."""
+    """The first and last journald timestamps in one log file.
+
+    For a plain file this seeks to the tail rather than reading it all. A gzip
+    stream can't be seeked, so a compressed file is streamed — still cheap next
+    to decompressing it to disk, and only done when a run's detail is opened.
+    """
     try:
-        size = os.path.getsize(path)
-        if size == 0:
+        if archive.original_size(path) == 0:
             return None, None
+        if path.endswith(archive.SUFFIX):
+            first = last = None
+            with archive.open_log(path) as fh:
+                for raw in fh:
+                    stamp = _stamp(raw.decode("utf-8", "replace"))
+                    if stamp:
+                        if first is None:
+                            first = stamp
+                        last = stamp
+            return first, last
+        size = os.path.getsize(path)
         with open(path, "rb") as fh:
             first = _stamp(fh.readline().decode("utf-8", "replace"))
             # The last line, by reading only the tail.
@@ -211,7 +270,7 @@ def _file_span(path):
             tail = fh.read().decode("utf-8", "replace").splitlines()
             last = next((s for s in (_stamp(ln) for ln in reversed(tail)) if s), None)
         return first, last
-    except OSError:
+    except (OSError, EOFError):
         return None, None
 
 
@@ -250,6 +309,17 @@ def record(host, device_type, mode, minutes, since, until, nickname, run_dir, so
              "run_dir": run_dir, "source": source})
 
 
+def set_coverage(run_dir, first, last):
+    """Remember what a run's files actually span, so they are read once.
+
+    Appended like everything else here: nothing is rewritten, and a later line
+    for the same run simply wins.
+    """
+    _append({"kind": "coverage", "run_dir": run_dir,
+             "first": first.strftime(ISO_FMT) if first else "",
+             "last": last.strftime(ISO_FMT) if last else ""})
+
+
 def set_ticket(run_dir, ticket):
     """Note that a run was attached to a Jira ticket. Appends, so nothing is rewritten."""
     _append({"kind": "ticket", "at": datetime.now().strftime(ISO_FMT),
@@ -273,7 +343,7 @@ def _read_lines():
 
 def load():
     """Every run, newest first, with its ticket folded in."""
-    runs, tickets = {}, {}
+    runs, tickets, covers = {}, {}, {}
     for rec in _read_lines():
         kind = rec.get("kind", "run")
         key = rec.get("run_dir") or rec.get("id")
@@ -283,14 +353,36 @@ def load():
             tickets.setdefault(key, [])
             if rec.get("ticket") and rec["ticket"] not in tickets[key]:
                 tickets[key].append(rec["ticket"])
+        elif kind == "coverage":
+            covers[key] = (rec.get("first", ""), rec.get("last", ""))
         else:
             runs[key] = rec            # a later line for the same run wins
     out = []
     for key, rec in runs.items():
         rec = dict(rec, ticket=", ".join(tickets.get(key, [])))
+        if key in covers:
+            rec["cover"] = covers[key]
         out.append(Run(rec))
     out.sort(key=lambda r: r.at, reverse=True)
     return out
+
+
+def warm_coverage(runs, should_stop=None):
+    """Work out and remember the span of every compressed run that hasn't one.
+
+    A compressed run costs about a second to read the first time. Doing them in
+    the background after a compaction means nobody meets that second by clicking
+    a row. Plain runs are skipped: seeking to their tail is already instant.
+    """
+    done = 0
+    for run in runs:
+        if should_stop and should_stop():
+            break
+        if run.rec.get("cover") or not run.exists() or not run.compressed():
+            continue
+        run.coverage()              # computes, and records what it found
+        done += 1
+    return done
 
 
 def days_with_runs(runs):
