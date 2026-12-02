@@ -1,5 +1,35 @@
 # Changelog
 
+## v3.1.1
+
+Two fixes, both of which stopped things working rather than looking wrong.
+
+- **Fetching from a QA instrument failed with "Host key verification failed".**
+  Since v3.1.0 those devices are reached by their full names, and that name
+  was in nobody's `known_hosts`. From a terminal ssh would ask whether to trust
+  it; from the window there is no terminal to ask in, so it just failed — five
+  empty files and a cheerful "Done". The app now accepts a device's key the
+  first time it sees it, while still refusing if a **known** device's key has
+  changed, which is the case worth stopping for. Re-running `install.sh` also
+  checks the full names now, so the keys are in place before you need them.
+- **A fetch where every service failed said it had worked.** It left a folder
+  of empty files and recorded it in History. It now says what went wrong, saves
+  nothing and records nothing. A fetch where only some services failed still
+  keeps what it got, and says how many didn't.
+- **"Check for updates" failed with a certificate error.** The app bundles its
+  own copy of OpenSSL, which looks for trusted certificates at a path baked in
+  on whichever machine built it — one that exists on nobody else's Mac. So the
+  built app trusted nothing, while the same code run from source worked. It now
+  goes through `curl`, which uses the system's own trust store.
+
+Because that last one affects every version released so far, **this update can't
+install itself** — the app it has to download from GitHub with is the broken one.
+Run the install line once and it will be the last time:
+
+```bash
+cd shivs-cool-log-script && git pull && bash install.sh
+```
+
 ## v3.1.0
 
 - **Old logs are compressed instead of piling up.** Journald text gzips about

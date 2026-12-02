@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.1.0      (one number across all three scripts and the app)
+# VERSION: 3.1.1      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 
@@ -34,6 +34,14 @@ ssh_name_for() {
   esac
 }
 # ---------------------------------------------------------------------------
+
+# Host keys. accept-new adds a device we have not connected to before, but
+# still refuses if a known device's key has *changed* -- which is the case
+# worth stopping for. Without it the first connection from the window fails
+# with "Host key verification failed": ssh wants to ask whether to trust the
+# key, and a window has no terminal to ask in. It bit as soon as devices
+# started being reached by their full names, which nobody had in known_hosts.
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
 # Prints "user@host" when SSH_USER is set, bare "host" otherwise, with the full
 # network name substituted for devices that have one.
@@ -208,7 +216,7 @@ fi
 # exit rather than a set -e abort.
 if [[ $# -eq 1 ]]; then
   echo "Following conductor-integrated.service on $(ssh_target "$1") -- Ctrl-C to stop." >&2
-  exec ssh -t "$(ssh_target "$1")" "journalctl -u conductor-integrated.service -f"
+  exec ssh "${SSH_OPTS[@]}" -t "$(ssh_target "$1")" "journalctl -u conductor-integrated.service -f"
 fi
 
 [[ $# -lt 2 || $# -gt 4 ]] && usage
@@ -269,7 +277,10 @@ else
   HIST_UNTIL="$(date '+%Y-%m-%d %H:%M:%S')"
 fi
 
+FAILED=0
+TOTAL=0
 for service in $SERVICES; do
+  TOTAL=$((TOTAL + 1))
   short="${service%.service}"
   short="${short%-integrated}"
   outfile="$RUN_DIR/${HOST_SHORT}_${short//-/_}_log_${TIMESTAMP}${SUFFIX}.txt"
@@ -280,10 +291,29 @@ for service in $SERVICES; do
   remote_cmd="journalctl -u $(printf '%q' "$service") -o short-iso-precise $TIME_ARGS"
 
   echo "Fetching $service from $(ssh_target "$HOST") -> $outfile"
-  if ! ssh "$(ssh_target "$HOST")" "$remote_cmd" > "$outfile"; then
+  if ! ssh "${SSH_OPTS[@]}" "$(ssh_target "$HOST")" "$remote_cmd" > "$outfile"; then
     echo "  WARNING: failed to fetch $service from $HOST" >&2
+    FAILED=$((FAILED + 1))
   fi
 done
+
+# Nothing came back at all. That is a failed fetch, not a quiet device, and
+# saying so beats leaving a folder of empty files that looks like a result.
+if [[ "$FAILED" -eq "$TOTAL" ]]; then
+  rm -f "${RUN_DIR:?}"/*.txt
+  rmdir "${RUN_DIR:?}" 2>/dev/null || true
+  rmdir "$(dirname "${RUN_DIR:?}")" 2>/dev/null || true
+  echo "" >&2
+  echo "Could not reach $(ssh_target "$HOST") -- all $TOTAL services failed." >&2
+  echo "Nothing was saved. The warnings above say why; the usual causes are" >&2
+  echo "an SSH key that isn't on the device yet, or the device being off." >&2
+  exit 1
+fi
+
+if [[ "$FAILED" -gt 0 ]]; then
+  echo "" >&2
+  echo "WARNING: $FAILED of $TOTAL services failed. The rest were saved." >&2
+fi
 
 # The menu passes GL_RUN_DIR_FILE so it can find out where the logs landed
 # without having to parse the output below.

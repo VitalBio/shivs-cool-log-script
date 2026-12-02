@@ -1,12 +1,12 @@
 """
-Keeping the app up to date, the way Test Tracker and Qave Inventory do it:
-check on launch and hourly, download the new version in the background, then ask.
+Keeping the app up to date, the way Quest Log and The Armoury do it: check on
+launch and hourly, download the new version in the background, then ask.
 Nothing installs without someone clicking "Update now".
 
-The one thing that differs here is getting at the download. Those repos are
-public, so a plain HTTPS GET is enough. This one is private, so a release asset
-needs a token. Three places are tried, in the order most likely to already be
-set up on a lab Mac:
+Two things here are particular to this app.
+
+**The repo is private**, so a release asset needs a token. Three places are
+tried, in the order most likely to already be set up on a lab Mac:
 
   1. GH_TOKEN / GITHUB_TOKEN in the environment
   2. the GitHub CLI, if it's installed and signed in
@@ -14,10 +14,20 @@ set up on a lab Mac:
 
 Someone who can clone this repo can read its releases, so (3) covers everyone
 who followed the setup instructions, with no new tool to install.
+
+**The network goes through curl**, not Python. A PyInstaller bundle carries an
+OpenSSL compiled to look for CA certificates at a path from whichever machine
+built it -- here a python.org framework that exists on nobody's Mac -- so the
+frozen app trusted nothing and every check failed with CERTIFICATE_VERIFY_FAILED
+while the same code run from source worked fine. macOS curl uses the system
+trust store, which is correct on every Mac and keeps working if a VPN ever
+starts intercepting TLS with a root of its own.
+
+The token is handed to curl on stdin with `-K -`, never on the command line
+where `ps` would show it -- the same thing glj does.
 """
 
-import json, os, plistlib, shutil, subprocess, sys, urllib.error, urllib.request
-from urllib.parse import urlsplit
+import json, os, plistlib, shutil, subprocess, sys
 
 from PyQt5.QtWidgets import (
     QDialog, QDialogButtonBox, QFrame, QLabel, QTextBrowser, QVBoxLayout)
@@ -80,62 +90,70 @@ def github_token():
     return token
 
 
-def _request(url, accept="application/vnd.github+json"):
-    req = urllib.request.Request(url)
-    req.add_header("Accept", accept)
-    req.add_header("User-Agent", "lore-keeper-updater")
-    req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    token = github_token()
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    return req
+CURL = "/usr/bin/curl" if os.path.exists("/usr/bin/curl") else "curl"
+HEADERS = ("Accept: {accept}",
+           "User-Agent: lore-keeper-updater",
+           "X-GitHub-Api-Version: 2022-11-28")
 
 
-class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    """Drop the Authorization header when a redirect leaves github.com.
+def _curl(url, accept, dest=None, timeout=60):
+    """(body, status, error). With `dest`, the body goes to that file instead.
 
-    A release asset redirects to signed object storage, which rejects a request
-    that carries a second set of credentials. Forwarding the header there turns
-    a working download into a 400.
+    -L follows GitHub's redirect to object storage, and curl drops the
+    Authorization header when a redirect crosses to another host, which is what
+    that storage requires -- sending it there turns the download into a 400.
     """
+    argv = [CURL, "-sS", "-L", "--max-time", str(timeout), "-K", "-",
+            "-w", "\n%{http_code}"]
+    for header in HEADERS:
+        argv += ["-H", header.format(accept=accept)]
+    if dest:
+        argv += ["-o", dest]
+    argv.append(url)
 
-    GITHUB_HOSTS = ("api.github.com", "github.com")
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urlsplit(newurl).hostname not in self.GITHUB_HOSTS:
-            for name in list(new.headers):
-                if name.lower() == "authorization":
-                    del new.headers[name]
-        return new
-
-
-_opener = urllib.request.build_opener(_StripAuthOnRedirect)
+    # Credentials on stdin, never in argv: `ps` shows the command line.
+    token = github_token()
+    config = f'header = "Authorization: Bearer {token}"\n' if token else "\n"
+    try:
+        out = subprocess.run(argv, input=config, capture_output=True,
+                             text=True, timeout=timeout + 15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", 0, f"Couldn't reach GitHub: {exc}"
+    if out.returncode != 0:
+        detail = (out.stderr or "").strip().splitlines()
+        return "", 0, f"Couldn't reach GitHub: {detail[-1] if detail else out.returncode}"
+    body, _, code = out.stdout.rpartition("\n")
+    try:
+        return body, int(code.strip() or 0), ""
+    except ValueError:
+        return body, 0, "GitHub returned something unexpected."
 
 
 def _api_json(path):
-    with _opener.open(_request(API + path), timeout=25) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    """(data, error) for a GitHub API call."""
+    body, code, error = _curl(f"{API}{path}", "application/vnd.github+json")
+    if error:
+        return None, error
+    if code in (401, 403):
+        return None, ("Can't read this repo's releases. Sign in with  gh auth login  "
+                      "in a terminal, or set GH_TOKEN.")
+    if code == 404:
+        return None, "No published release yet."
+    if code != 200:
+        return None, f"GitHub said {code}."
+    try:
+        return json.loads(body), ""
+    except ValueError:
+        return None, "GitHub returned something unexpected."
 
 
 def latest_release():
     """(tag, notes, zip_asset_url, error). Any of the first three may be empty."""
-    try:
-        rel = _api_json(f"/repos/{REPO}/releases/latest")
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            return "", "", "", ("Can't read this repo's releases. Sign in with  gh auth login  "
-                                "in a terminal, or set GH_TOKEN.")
-        if exc.code == 404:
-            return "", "", "", "No published release yet."
-        return "", "", "", f"GitHub said {exc.code}."
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        return "", "", "", f"Couldn't reach GitHub: {exc}"
-
-    tag = rel.get("tag_name", "")
-    notes = rel.get("body", "") or ""
+    rel, error = _api_json(f"/repos/{REPO}/releases/latest")
+    if error:
+        return "", "", "", error
     asset = next((a for a in rel.get("assets", []) if a.get("name") == ZIP_NAME), None)
-    return tag, notes, (asset or {}).get("url", ""), ""
+    return rel.get("tag_name", ""), rel.get("body", "") or "", (asset or {}).get("url", ""), ""
 
 
 def is_newer(tag):
@@ -192,9 +210,12 @@ def download_update(tag, asset_url, folder=None):
     shutil.rmtree(folder, ignore_errors=True)        # an older download, never installed
     os.makedirs(dest)
     zp = os.path.join(dest, "app.zip")
-    req = _request(asset_url, accept="application/octet-stream")
-    with _opener.open(req, timeout=60) as resp, open(zp + ".part", "wb") as fh:
-        shutil.copyfileobj(resp, fh, 1 << 20)
+    _, code, error = _curl(asset_url, "application/octet-stream", dest=zp + ".part",
+                           timeout=300)
+    if error:
+        raise RuntimeError(error)
+    if code != 200:
+        raise RuntimeError(f"the download returned {code}.")
     os.replace(zp + ".part", zp)
 
     subprocess.run(["/usr/bin/ditto", "-x", "-k", zp, dest], check=True, capture_output=True)
@@ -250,6 +271,46 @@ def tidy_after_update():
     if b and os.path.isdir(b):
         for extra in (b + ".new", b + ".old"):
             shutil.rmtree(extra, ignore_errors=True)
+
+
+# ── checking this build, from inside this build ───────────────────────────────
+
+def self_check():
+    """Print whether this copy can reach GitHub. Returns a shell exit status.
+
+    Run from a terminal against the installed app:
+
+        "/Applications/The Lore Keeper.app/Contents/MacOS/The Lore Keeper" --check-github
+
+    This exists because the same code behaves differently frozen and from
+    source. A PyInstaller bundle carries its own OpenSSL, with its own idea of
+    where CA certificates live, so "it works when I run it" proved nothing
+    about the app people actually have. This runs inside the bundle.
+    """
+    import ssl
+    lines = [f"{APP_TITLE} {APP_VERSION}",
+             f"  frozen        : {bool(getattr(sys, 'frozen', False))}",
+             f"  app bundle    : {app_bundle() or '(running from source)'}",
+             f"  can self-swap : {can_update_itself()}",
+             f"  curl          : {CURL}"]
+    paths = ssl.get_default_verify_paths()
+    lines.append(f"  python CA file: {paths.cafile or paths.openssl_cafile} "
+                 f"({'exists' if os.path.exists(paths.openssl_cafile or '') else 'MISSING'})")
+    lines.append(f"  github token  : {'found' if github_token() else 'none'}")
+
+    tag, _, asset, error = latest_release()
+    if error:
+        lines.append(f"  latest release: FAILED — {error}")
+        print("\n".join(lines))
+        return 1
+    lines.append(f"  latest release: {tag}")
+    lines.append(f"  release asset : {'found' if asset else 'MISSING — nothing to download'}")
+    if asset:
+        body, code, err = _curl(asset, "application/octet-stream",
+                                dest=os.devnull, timeout=300)
+        lines.append(f"  asset download: {'ok' if code == 200 and not err else f'FAILED {code} {err}'}")
+    print("\n".join(lines))
+    return 0 if asset else 1
 
 
 # ── the pop-up ────────────────────────────────────────────────────────────────

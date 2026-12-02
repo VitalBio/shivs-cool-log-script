@@ -354,7 +354,9 @@ class FetchPage(QWidget):
         if run:
             bits.append(f"{len(run.files())} file(s), {human_size(run.size())}")
             empty = run.empty_files()
-            if empty:
+            if empty and len(empty) == len(run.files()):
+                bits.append("every file came back empty — nothing was logged in that window")
+            elif empty:
                 bits.append(f"{len(empty)} came back empty — that service may not be running")
         self.result.setText("  ·  ".join(bits))
         self._disk_cache = None         # a fetch just added to it

@@ -26,6 +26,12 @@ from ui.main_window import MainWindow
 
 
 def main():
+    # A headless check of this exact build, for when someone's updates fail:
+    #   "/Applications/The Lore Keeper.app/Contents/MacOS/The Lore Keeper" --check-github
+    if "--check-github" in sys.argv:
+        from ui import updates
+        sys.exit(updates.self_check())
+
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)

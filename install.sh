@@ -183,13 +183,18 @@ fi
 step "Testing passwordless access"
 HOSTS="$(sed -n '/^HOSTS=(/,/^)/p' "$HOME/$MENU" | sed -n 's/^  \([A-Za-z0-9._-]*\)$/\1/p')"
 NEEDS_KEY=""
+# Ask the script for each device's real target. A QA instrument is reached by
+# its full name, and testing the short one would leave the name actually used
+# out of known_hosts -- which then fails from the app, where there is no
+# terminal to answer ssh's "are you sure?" in.
 for h in $HOSTS; do
+  target="$("$HOME/$MAIN" --ssh-target "$h" 2>/dev/null || echo "$LAB_USER@$h")"
   if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
-         "$LAB_USER@$h" true 2>/dev/null; then
-    say "   OK        $LAB_USER@$h"
+         "$target" true 2>/dev/null; then
+    say "   OK        $target"
   else
-    say "   needs key $LAB_USER@$h"
-    NEEDS_KEY="$NEEDS_KEY $h"
+    say "   needs key $target"
+    NEEDS_KEY="$NEEDS_KEY $target"
   fi
 done
 
@@ -204,10 +209,10 @@ if [[ -n "$NEEDS_KEY" ]]; then
   say "   type it straight into that prompt; it is not stored anywhere."
   for h in $NEEDS_KEY; do
     if command -v ssh-copy-id >/dev/null 2>&1; then
-      say "       ssh-copy-id $LAB_USER@$h"
+      say "       ssh-copy-id $h"
     else
       # Some Git for Windows builds ship without ssh-copy-id.
-      say "       cat ~/.ssh/id_ed25519.pub | ssh $LAB_USER@$h \"mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys\""
+      say "       cat ~/.ssh/id_ed25519.pub | ssh $h \"mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys\""
     fi
   done
 fi

@@ -70,6 +70,7 @@ class Command:
         """ssh <target> <command> — one argv entry for the command, so the remote
         shell sees it exactly as written rather than re-split on spaces."""
         return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                "-o", "StrictHostKeyChecking=accept-new",
                 scripts.ssh_target(host), self.command]
 
     def pretty(self, host):
