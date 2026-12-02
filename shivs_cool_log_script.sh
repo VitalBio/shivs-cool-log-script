@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.1.1      (one number across all three scripts and the app)
+# VERSION: 3.1.2      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 
@@ -43,12 +43,35 @@ ssh_name_for() {
 # started being reached by their full names, which nobody had in known_hosts.
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
-# Prints "user@host" when SSH_USER is set, bare "host" otherwise, with the full
-# network name substituted for devices that have one.
+# Does this name resolve on whatever network we are on right now?
+#
+# This is what picks between the two names without anyone flipping a switch.
+# The names are not interchangeable: in the office cherry-3725-015 does not
+# resolve while cherry does, and over the VPN it is the other way round. Asking
+# costs about 25ms, including when the answer is no, so it is cheaper than
+# being wrong.
+host_resolves() {
+  local name="$1"
+  if command -v dscacheutil >/dev/null 2>&1; then          # macOS
+    dscacheutil -q host -a name "$name" 2>/dev/null | grep -q '^ip_address:'
+  elif command -v getent >/dev/null 2>&1; then             # Linux
+    getent ahosts "$name" >/dev/null 2>&1
+  elif command -v perl >/dev/null 2>&1; then               # Git Bash, and a fallback
+    perl -MSocket -e 'exit(gethostbyname($ARGV[0]) ? 0 : 1)' "$name" 2>/dev/null
+  else
+    return 1        # can't tell, so don't gamble on the longer name
+  fi
+}
+
+# Prints "user@host" when SSH_USER is set, bare "host" otherwise, using a
+# device's full network name when that name resolves from here and the short
+# one otherwise.
 ssh_target() {
   local host="$1" full
   full="$(ssh_name_for "$host")"
-  [[ -n "$full" ]] && host="$full"
+  if [[ -n "$full" ]] && host_resolves "$full"; then
+    host="$full"
+  fi
   if [[ -n "$SSH_USER" ]]; then
     printf '%s@%s' "$SSH_USER" "$host"
   else
@@ -279,6 +302,10 @@ fi
 
 FAILED=0
 TOTAL=0
+# Worked out once: ssh_target asks the resolver, and the answer will not change
+# in the middle of one fetch.
+TARGET="$(ssh_target "$HOST")"
+
 for service in $SERVICES; do
   TOTAL=$((TOTAL + 1))
   short="${service%.service}"
@@ -290,8 +317,8 @@ for service in $SERVICES; do
   # like "2026-07-14 12:00:00" into two words on the remote end.
   remote_cmd="journalctl -u $(printf '%q' "$service") -o short-iso-precise $TIME_ARGS"
 
-  echo "Fetching $service from $(ssh_target "$HOST") -> $outfile"
-  if ! ssh "${SSH_OPTS[@]}" "$(ssh_target "$HOST")" "$remote_cmd" > "$outfile"; then
+  echo "Fetching $service from $TARGET -> $outfile"
+  if ! ssh "${SSH_OPTS[@]}" "$TARGET" "$remote_cmd" > "$outfile"; then
     echo "  WARNING: failed to fetch $service from $HOST" >&2
     FAILED=$((FAILED + 1))
   fi
@@ -304,7 +331,7 @@ if [[ "$FAILED" -eq "$TOTAL" ]]; then
   rmdir "${RUN_DIR:?}" 2>/dev/null || true
   rmdir "$(dirname "${RUN_DIR:?}")" 2>/dev/null || true
   echo "" >&2
-  echo "Could not reach $(ssh_target "$HOST") -- all $TOTAL services failed." >&2
+  echo "Could not reach $TARGET -- all $TOTAL services failed." >&2
   echo "Nothing was saved. The warnings above say why; the usual causes are" >&2
   echo "an SSH key that isn't on the device yet, or the device being off." >&2
   exit 1

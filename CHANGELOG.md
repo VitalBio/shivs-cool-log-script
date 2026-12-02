@@ -1,5 +1,21 @@
 # Changelog
 
+## v3.1.2
+
+**`gl cherry` failed with "Could not resolve hostname cherry-3725-015".**
+
+v3.1.0 started reaching QA instruments by their full names on the understanding
+that those names work everywhere. They don't. On the office network
+`cherry-3725-015` doesn't resolve at all while `cherry` does; over the VPN it is
+the other way round. `proto-0028-3725-007` happens to resolve in both, which is
+why that one kept working and hid the problem.
+
+The script now asks the resolver which name works from where you are and uses
+that — no switch, nothing to remember, and it follows you between the office and
+home without being told. Checking costs about 25ms, including when the answer is
+no, so it is cheaper than being wrong. The Fetch page still shows which machine
+a fetch will land on, and that line is now the name it really used.
+
 ## v3.1.1
 
 Two fixes, both of which stopped things working rather than looking wrong.

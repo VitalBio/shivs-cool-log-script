@@ -548,11 +548,16 @@ ssh_name_for() {
 }
 ```
 
+The full name is used **only when it resolves from where you are**. The two
+names are not interchangeable: in the office `cherry-3725-015` doesn't resolve
+while `cherry` does, and over the VPN it's the other way round. The script asks
+the resolver and picks, so there is nothing to switch when you move between the
+two.
+
 The short name stays what you type, what the picker offers and what History
 records; only the ssh gets the long one. So a run is recorded under a name that
 doesn't depend on where it was fetched from, and **re-downloads correctly from
-anywhere**. The Fetch page shows the full name under the device picker, so it's
-clear which box a fetch will land on.
+anywhere**. The Fetch page shows which machine a fetch will land on.
 
 **`~/.gl_hosts`** — your own additions. Pick `+ other host...` in the menu, type
 a hostname, and it's appended here automatically, so it's in the list from then
