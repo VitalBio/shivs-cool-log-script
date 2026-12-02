@@ -10,8 +10,8 @@ import time
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
-    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
-    QWidget)
+    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QProgressBar,
+    QPushButton, QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
@@ -35,6 +35,7 @@ class FetchPage(QWidget):
         self._pending = None            # what we asked for, until the run finishes
         self._disk_cache = None         # (when, answer) for the "Logs on disk" card
         self._last_run_dir = ""         # what the Open folder button opens
+        self._partial = ""              # output can arrive mid-line
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -53,7 +54,8 @@ class FetchPage(QWidget):
         root.addLayout(stats)
 
         root.addWidget(self._form_card())
-        root.addWidget(self._run_card(), 1)
+        root.addWidget(self._run_card())
+        root.addStretch(1)
 
     # ── the form ──────────────────────────────────────────────────────────────
 
@@ -118,9 +120,19 @@ class FetchPage(QWidget):
         return card
 
     def _run_card(self):
-        card = Card("Output", "What the script is printing, as it prints it.")
-        self.console = Console("Nothing yet — pick a device and press Fetch logs.", wrap=True)
-        card.body.addWidget(self.console, 1)
+        # No title: this card is a status line, and it is read while something
+        # is happening rather than browsed.
+        card = Card()
+
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.hide()
+        card.body.addWidget(self.progress)
+
+        self.step = small("", MUTED, 12)
+        self.step.hide()
+        card.body.addWidget(self.step)
 
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -128,6 +140,15 @@ class FetchPage(QWidget):
         self.result.setWordWrap(True)
         self.result.setTextInteractionFlags(Qt.TextSelectableByMouse)
         row.addWidget(self.result, 1)
+        # The script's own output is here if it is wanted, but a successful fetch
+        # says the same thing five times, so it stays folded away. A failure
+        # opens it, because then it is the only thing worth reading.
+        self.details_btn = QPushButton("Show output")
+        self.details_btn.setObjectName("link")
+        self.details_btn.setCursor(Qt.PointingHandCursor)
+        self.details_btn.clicked.connect(self._toggle_details)
+        self.details_btn.hide()
+        row.addWidget(self.details_btn, 0)
         # Appears only once there is somewhere to open. "Where did it go" is the
         # first thing anyone asks after a fetch, and the answer is a path they
         # would otherwise have to read and retype.
@@ -137,7 +158,18 @@ class FetchPage(QWidget):
         self.open_btn.hide()
         row.addWidget(self.open_btn, 0)
         card.body.addLayout(row)
+
+        self.console = Console(wrap=True)
+        self.console.setMinimumHeight(180)
+        self.console.hide()
+        card.body.addWidget(self.console, 1)
+        self.result.setText("Nothing fetched yet — pick a device and press Fetch logs.")
         return card
+
+    def _toggle_details(self):
+        showing = not self.console.isVisible()
+        self.console.setVisible(showing)
+        self.details_btn.setText("Hide output" if showing else "Show output")
 
     def _reveal_run(self):
         if self._last_run_dir and not reveal(self._last_run_dir):
@@ -309,12 +341,22 @@ class FetchPage(QWidget):
                              since=since, until=until, nick=nick,
                              ticket=self.ticket.text().strip() if scripts.jira_ready() else "")
         self.console.clear()
+        self.console.hide()
+        self.details_btn.setText("Show output")
+        self.details_btn.hide()
+        self._partial = ""
         self.console.append_text(f"$ {pretty}\n\n")
         self.result.setText("")
         self.open_btn.hide()
         self._last_run_dir = ""
+        self.progress.setMaximum(max(len(scripts.services_for(device_type)), 1))
+        self.progress.setValue(0)
+        self.progress.show()
+        self.step.setText("Connecting…")
+        self.step.show()
         self._set_busy(True, f"Fetching from {host}…")
-        self.runner.start(argv, want_run_dir=True, env_extra={"GL_SOURCE": "ui"})
+        self.runner.start(argv, want_run_dir=True,
+                          env_extra={"GL_SOURCE": "ui", "GL_PROGRESS": "1"})
 
     def _set_busy(self, busy, note=""):
         self.fetch_btn.setEnabled(not busy)
@@ -323,10 +365,49 @@ class FetchPage(QWidget):
         self.win.set_busy(busy, note)
 
     def _on_output(self, text):
-        self.console.append_text(text)
+        """Pull the progress markers out; everything else is the script talking."""
+        self._partial += text
+        lines = self._partial.split("\n")
+        self._partial = lines.pop()
+        plain = []
+        for line in lines:
+            if line.startswith("GL_PROGRESS "):
+                self._progress_line(line)
+            else:
+                plain.append(line)
+        if plain:
+            self.console.append_text("\n".join(plain) + "\n")
+
+    def _progress_line(self, line):
+        """GL_PROGRESS <finished> <total> <service about to run, or ->"""
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            return
+        try:
+            done, total = int(parts[1]), int(parts[2])
+        except ValueError:
+            return
+        service = parts[3]
+        self.progress.setMaximum(max(total, 1))
+        self.progress.setValue(done)
+        if service == "-":
+            self.step.setText(f"{total} of {total} — finishing up")
+            return
+        # "cc-driver-integrated.service" is not what anyone calls it.
+        short = service[: -len(".service")] if service.endswith(".service") else service
+        for suffix in ("-integrated", "-driver"):
+            if short.endswith(suffix):
+                short = short[: -len(suffix)]
+        self.step.setText(f"{done + 1} of {total} — {short}")
 
     def _on_finished(self, code, run_dir):
+        if self._partial:
+            self.console.append_text(self._partial + "\n")
+            self._partial = ""
         self.console.flush()
+        self.progress.hide()
+        self.step.hide()
+        self.details_btn.show()
         self._set_busy(False)
         pending, self._pending = self._pending, None
         if code != 0 or not run_dir:
@@ -337,9 +418,11 @@ class FetchPage(QWidget):
             if code == -1:
                 self.result.setText("Stopped before it finished — nothing was recorded.")
             else:
-                self.result.setText("That didn't work. The output above says why; a device that "
-                                    "won't answer is usually an SSH key that isn't set up yet.")
+                self.result.setText("That didn't work — the output below says why.")
                 self.result.setStyleSheet(f"color:{RED}; font-size:12px;")
+                # A failure is the one time the script's own words are the point.
+                self.console.show()
+                self.details_btn.setText("Hide output")
             return
         self.result.setStyleSheet(f"color:{MUTED}; font-size:12px;")
 

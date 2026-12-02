@@ -100,6 +100,11 @@ STYLESHEET = f"""
         background: #FFFFFF; color: {MUTED}; font-size: 11px; font-weight: 600;
         padding: 8px 10px; border: none; border-bottom: 1px solid {BORDER};
     }}
+    QProgressBar {{
+        background: {DIVIDER}; border: none; border-radius: 4px;
+    }}
+    QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+
     QPlainTextEdit#console {{
         background: {CONSOLE_BG}; color: {CONSOLE_FG}; border: 1px solid #16202B;
         border-radius: 10px; padding: 10px; selection-background-color: {ACCENT};

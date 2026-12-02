@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.1.2      (one number across all three scripts and the app)
+# VERSION: 3.2.0      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 
@@ -306,8 +306,26 @@ TOTAL=0
 # in the middle of one fetch.
 TARGET="$(ssh_target "$HOST")"
 
+# A front end that wants to draw a progress bar sets GL_PROGRESS=1 and reads
+# these lines. They are deliberately machine-readable and separate from the
+# human output above: a window parsing "Fetching ..." would break the first time
+# anyone reworded it.
+#
+#   GL_PROGRESS <finished> <total> <service about to run, or - when done>
+#
+SERVICE_COUNT=0
+for service in $SERVICES; do SERVICE_COUNT=$((SERVICE_COUNT + 1)); done
+
+progress() {
+  [[ -n "${GL_PROGRESS:-}" ]] || return 0
+  printf 'GL_PROGRESS %s %s %s\n' "$1" "$SERVICE_COUNT" "$2"
+}
+
+INDEX=0
 for service in $SERVICES; do
   TOTAL=$((TOTAL + 1))
+  progress "$INDEX" "$service"
+  INDEX=$((INDEX + 1))
   short="${service%.service}"
   short="${short%-integrated}"
   outfile="$RUN_DIR/${HOST_SHORT}_${short//-/_}_log_${TIMESTAMP}${SUFFIX}.txt"
@@ -323,6 +341,7 @@ for service in $SERVICES; do
     FAILED=$((FAILED + 1))
   fi
 done
+progress "$SERVICE_COUNT" "-"
 
 # Nothing came back at all. That is a failed fetch, not a quiet device, and
 # saying so beats leaving a folder of empty files that looks like a result.

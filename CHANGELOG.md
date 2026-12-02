@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.2.0
+
+- **A fetch shows a progress bar instead of a wall of text.** It fills as each
+  service is collected, with a line underneath naming the one it is on —
+  *3 of 5 — ia*. When it finishes you get **Logs saved to …** and **Open
+  folder**, which is what anyone actually wanted from that panel.
+- The script's own output is still there behind **Show output**, folded away
+  because a successful fetch says the same thing five times. A fetch that
+  **fails opens it by itself**, because then it is the only thing worth reading.
+
 ## v3.1.2
 
 **`gl cherry` failed with "Could not resolve hostname cherry-3725-015".**

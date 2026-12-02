@@ -172,7 +172,12 @@ Pick a device and the services follow, because the window asks the script which
 type that device normally uses — the same answer `glm` pre-selects. Then a time
 range: a preset, a number of minutes, or two timestamps. A label and a Jira
 ticket are optional; fill in the ticket and the run is attached as soon as it
-lands. When it finishes, **Open folder** shows the logs in Finder.
+lands.
+
+A progress bar fills as each service is collected, with the one it's on named
+underneath. When it finishes you get the folder it saved to and **Open folder**,
+which shows it in Finder. The script's own output is behind **Show output** —
+folded away normally, opened automatically if the fetch fails.
 
 ### History
 
