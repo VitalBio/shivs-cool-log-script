@@ -15,12 +15,49 @@ SSH_USER=""
 #   LOG_SSH_USER=someone gl cherry
 SSH_USER="${LOG_SSH_USER:-$SSH_USER}"
 
-# Prints "user@host" when SSH_USER is set, bare "host" otherwise.
+# ---------------------------------------------------------------------------
+# Remote (VPN) mode.
+#
+# On the lab network a QA instrument answers to its short name. Over the VPN it
+# only answers to its full name, which is the short name plus its mainboard
+# number. Rather than make people remember two names for one device, the short
+# name stays what you type and what the history records, and the long one is
+# substituted at the moment of the ssh.
+#
+# That is also why the mapping lives here and not in the app: `gl`, `glm` and
+# the window all go through this function, so they cannot disagree about which
+# machine was contacted. And a run fetched in the lab replays correctly from
+# home, because what was recorded is the short name.
+#
+# EDIT THIS: add a device the VPN knows by a different name.
+remote_host_for() {
+  case "${1#rpi-}" in
+  proto-0028)  echo "proto-0028-3725-007" ;;
+  cherry)      echo "cherry-3725-015" ;;
+  *)           echo "" ;;
+  esac
+}
+
+# On when ~/.gl_remote exists. GL_REMOTE=1 or GL_REMOTE=0 overrides it for one
+# command, which is the quick way to test the other side without toggling.
+REMOTE_FLAG="$HOME/.gl_remote"
+REMOTE=0
+[[ -f "$REMOTE_FLAG" ]] && REMOTE=1
+REMOTE="${GL_REMOTE:-$REMOTE}"
+# ---------------------------------------------------------------------------
+
+# Prints "user@host" when SSH_USER is set, bare "host" otherwise, with the VPN
+# name substituted when remote mode is on and this device has one.
 ssh_target() {
+  local host="$1" mapped
+  if [[ "$REMOTE" == "1" ]]; then
+    mapped="$(remote_host_for "$host")"
+    [[ -n "$mapped" ]] && host="$mapped"
+  fi
   if [[ -n "$SSH_USER" ]]; then
-    printf '%s@%s' "$SSH_USER" "$1"
+    printf '%s@%s' "$SSH_USER" "$host"
   else
-    printf '%s' "$1"
+    printf '%s' "$host"
   fi
 }
 
@@ -63,6 +100,7 @@ usage() {
   echo "  $0 [-n <nick>] <host> <type> [minutes]       fetch last N minutes (default 10)" >&2
   echo "  $0 [-n <nick>] <host> <type> <since> <until> fetch a specific time range" >&2
   echo "  $0 archive                                   archive today's LOGS_* folder now" >&2
+  echo "  $0 remote [on|off]                           use VPN hostnames for QA instruments" >&2
   echo "" >&2
   echo "  host:         SSH host, e.g. rpi-tbn28. On its own, streams" >&2
   echo "                conductor-integrated.service live; nothing is saved." >&2
@@ -135,6 +173,8 @@ case "${1:-}" in
   --list-services) services_for "${2:-}"; exit 0 ;;
   --default-type)  default_type_for "${2:-}"; exit 0 ;;
   --ssh-target)    ssh_target "${2:-}"; echo; exit 0 ;;
+  --remote-host)   remote_host_for "${2:-}"; exit 0 ;;
+  --remote)        [[ "$REMOTE" == "1" ]] && echo on || echo off; exit 0 ;;
 esac
 
 # Pull the -n/--name flag out first so it can sit anywhere on the line, then
@@ -164,6 +204,27 @@ if [[ -n "$NICKNAME" ]]; then
 fi
 
 [[ $# -lt 1 ]] && usage
+
+# Remote mode is a flag file rather than a setting inside this script, so an
+# upgrade that replaces the script doesn't quietly switch it back off.
+if [[ "$1" == "remote" ]]; then
+  case "${2:-}" in
+    on)  : > "$REMOTE_FLAG"; echo "Remote mode on -- QA instruments will be reached by their VPN names." ;;
+    off) rm -f "$REMOTE_FLAG"; echo "Remote mode off -- lab network names." ;;
+    "")
+      if [[ "$REMOTE" == "1" ]]; then
+        echo "Remote mode is ON. Devices with a VPN name:"
+        for h in proto-0028 cherry; do
+          printf '  %-14s -> %s\n' "$h" "$(remote_host_for "$h")"
+        done
+      else
+        echo "Remote mode is OFF (lab network names). Turn it on with: gl remote on"
+      fi
+      ;;
+    *) echo "Usage: $0 remote [on|off]" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 
 if [[ "$1" == "archive" ]]; then
   [[ $# -ne 1 ]] && usage

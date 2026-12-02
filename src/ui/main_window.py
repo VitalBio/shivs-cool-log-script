@@ -208,10 +208,13 @@ class MainWindow(QMainWindow):
         (pool or self.pool).start(task)
 
     def set_busy(self, busy, note=""):
+        # Remote mode changes which machine an ssh reaches, so it is worth seeing
+        # without opening Settings for it.
+        mode = "VPN names" if scripts.remote_mode() else ""
         if busy:
-            self.sidebar.set_state("Working…", note, "#FFFFFF")
+            self.sidebar.set_state("Working…", note or mode, "#FFFFFF")
         else:
-            self.sidebar.set_state("Ready", "", "#FFFFFF")
+            self.sidebar.set_state("Ready", mode, "#FFFFFF")
             if note:
                 self.toast.show_message(note)
 

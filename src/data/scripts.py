@@ -118,9 +118,30 @@ def default_type_for(host):
                  lambda: _ask(fetch_script(), "--default-type", host))
 
 def ssh_target(host):
-    """"user@host" or bare "host" — the same answer the fetch script uses."""
+    """"user@host" or bare "host" — the same answer the fetch script uses.
+
+    Remote mode changes this for some devices, and the flag lives in a file
+    rather than in the script, so toggling it has to clear the cache by hand.
+    """
     return _memo(("ssh", host),
                  lambda: _ask(fetch_script(), "--ssh-target", host, default=host) or host)
+
+
+def remote_host_for(host):
+    """The VPN name for a device, or "" when it answers to the same name either way."""
+    return _memo(("remote-host", host),
+                 lambda: _ask(fetch_script(), "--remote-host", host))
+
+
+def remote_mode():
+    """Is the VPN naming on? Read from the script, which owns the flag file."""
+    return _memo("remote", lambda: _ask(fetch_script(), "--remote") == "on", ttl=5)
+
+
+def set_remote_mode(on):
+    """Turn it on or off through the script, so `gl` in a terminal agrees."""
+    _ask(fetch_script(), "remote", "on" if on else "off")
+    invalidate()
 
 def hosts():
     """Every device worth offering, most recently pulled first.

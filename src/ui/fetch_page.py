@@ -198,11 +198,17 @@ class FetchPage(QWidget):
             idx = self.type.findData(default)
             if idx >= 0:
                 self.type.setCurrentIndex(idx)
-            self.services_note.setText(
-                f"{host} normally uses '{default}' — {scripts.short_services(default)}.")
+            note = f"{host} normally uses '{default}' — {scripts.short_services(default)}."
+        elif host:
+            note = f"No default services set for {host}; pick the ones you want."
         else:
-            self.services_note.setText(
-                f"No default services set for {host}; pick the ones you want." if host else "")
+            note = ""
+        # When the VPN name differs, say which machine this will actually reach.
+        if host and scripts.remote_mode():
+            vpn = scripts.remote_host_for(host)
+            if vpn:
+                note += f"   Over the VPN: {scripts.ssh_target(host)}"
+        self.services_note.setText(note)
         self._preview()
 
     def _ask_for_host(self):

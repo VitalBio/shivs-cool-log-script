@@ -523,6 +523,34 @@ HOSTS=(
 )
 ```
 
+**`~/shivs_cool_log_script.sh`** — devices the VPN knows by a different name.
+On the lab network a QA instrument answers to its short name; from home it only
+answers to the short name plus its mainboard number. Add one in
+`remote_host_for()` and commit it, like the service lists:
+
+```bash
+remote_host_for() {
+  case "${1#rpi-}" in
+  proto-0028)  echo "proto-0028-3725-007" ;;
+  cherry)      echo "cherry-3725-015" ;;
+  *)           echo "" ;;
+  esac
+}
+```
+
+Switch it on from home and off in the lab — from the terminal, or in
+Settings → Where the devices are:
+
+```bash
+gl remote on        # gl remote, on its own, says which is in force
+```
+
+The short name stays what you type, what the picker shows, and what History
+records. Only the ssh gets the long one. That means a run fetched in the lab
+**re-downloads correctly from home**, and the other way round, because what was
+saved was never the network-specific name. `GL_REMOTE=1` or `GL_REMOTE=0`
+overrides it for a single command.
+
 **`~/.gl_hosts`** — your own additions. Pick `+ other host...` in the menu, type
 a hostname, and it's appended here automatically, so it's in the list from then
 on. One hostname per line; delete a line to forget it, delete the file to
