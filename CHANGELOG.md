@@ -1,5 +1,33 @@
 # Changelog
 
+## v3.1.0
+
+- **Old logs are compressed instead of piling up.** Journald text gzips about
+  34 times over, so the oldest archived runs are squeezed rather than letting
+  `~/OLD_LOGS` grow without end. On the first Mac it ran on, 17 GB became
+  5.8 GB in about a minute — with all 17 GB of logs still there. **Nothing is
+  ever deleted**, and it happens in the background while you work.
+- **A compressed run behaves like any other.** It still shows in History with
+  its size, its timestamps still read, **Show in Finder** still opens it, and
+  **Re-download this window** doesn't touch the files at all — it asks the
+  device again. Attaching one to Jira unpacks a copy first, so what lands on
+  the ticket is readable text and not a `.gz` nobody can open in the browser.
+- Settings → **Archived logs** shows what has been saved, and lets you change
+  how much plain text to keep (5 GB by default) or turn the whole thing off.
+  The Fetch page's **Uncompressed logs** tile is the number that limit is about.
+- **History opens on today** instead of on every run you have ever made. Pick
+  another day, or **All dates**, and that choice stays until you close the
+  window.
+- **Open folder** appears after a fetch, so you no longer have to go and find
+  where it saved.
+- **QA instruments are reached by their full names.** `cherry` and
+  `proto-0028` answer to their mainboard names — `cherry-3725-015` and
+  `proto-0028-3725-007` — which work in the office and over the VPN alike. You
+  still type and see the short name, and the Fetch page shows which machine it
+  will land on. Because the short name is what History records, a run fetched
+  anywhere re-downloads anywhere.
+- The Fetch output **wraps long lines**, like Live already did.
+
 ## v3.0.2
 
 Dropped the "changes data" tag next to a command's name on the Commands page.
