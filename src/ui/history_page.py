@@ -36,7 +36,11 @@ class HistoryPage(QWidget):
         self.runner.output.connect(lambda t: self.console.append_text(t))
         self.runner.finished.connect(self._replay_finished)
         self._pending = None
-        self.day = None                 # the day the calendar is filtered to, or None
+        # Opens on today. Most visits here are about a run from the last few
+        # minutes, and a few hundred rows of history is the wrong thing to land
+        # on. Pick another day, or All dates, and that choice sticks until the
+        # window is closed.
+        self.day = date.today()
         self.shown = []
 
         root = QVBoxLayout(self)
@@ -75,6 +79,7 @@ class HistoryPage(QWidget):
         self.calendar.setHorizontalHeaderFormat(QCalendarWidget.SingleLetterDayNames)
         self.calendar.setNavigationBarVisible(True)
         self.calendar.setFixedHeight(230)
+        self.calendar.setSelectedDate(QDate.currentDate())
         self.calendar.clicked.connect(self._day_picked)
         self.calendar.currentPageChanged.connect(lambda *_: self._mark_days())
         card.body.addWidget(self.calendar)
@@ -295,8 +300,15 @@ class HistoryPage(QWidget):
         self.empty.setVisible(not runs)
         self.table.setVisible(bool(runs))
         if not runs:
-            self.empty.setText("No runs match that." if total else
-                               "Nothing pulled yet — the Fetch page is where runs start.")
+            if not total:
+                self.empty.setText("Nothing pulled yet — the Fetch page is where runs start.")
+            elif self.day and not self.search.text().strip() \
+                    and not self.host_filter.currentData():
+                when = "today" if self.day == date.today() else f"on {self.day:%b %-d}"
+                self.empty.setText(f"Nothing pulled {when}.  "
+                                   f"“All dates” shows all {total} runs.")
+            else:
+                self.empty.setText("No runs match that.")
         self._show_detail()
 
     # ── the selected run ──────────────────────────────────────────────────────

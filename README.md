@@ -172,12 +172,16 @@ Pick a device and the services follow, because the window asks the script which
 type that device normally uses — the same answer `glm` pre-selects. Then a time
 range: a preset, a number of minutes, or two timestamps. A label and a Jira
 ticket are optional; fill in the ticket and the run is attached as soon as it
-lands.
+lands. When it finishes, **Open folder** shows the logs in Finder.
 
 ### History
 
 Every pull ever made, from the window and from the terminal both, with a
 calendar down the left to get around them.
+
+It opens on **today**, since most visits here are about a run from the last few
+minutes. Pick another day, or **All dates**, and that choice stays until you
+close the window.
 
 The useful part is that each run remembers its window as **real timestamps**. A
 "last 10 minutes" pull at 1:30pm is stored as 1:20pm–1:30pm, so **Re-download

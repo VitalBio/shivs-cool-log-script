@@ -17,7 +17,7 @@ from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import scripts
-from ui.common import Card, hline, human_size, mono, small
+from ui.common import Card, hline, human_size, mono, reveal, small
 from ui.runner import ProcRunner
 from ui.theme import MUTED, RED, SUBTLE
 from ui.widgets import Console, PageHeader, StatCard, TimeSelector
@@ -35,6 +35,7 @@ class FetchPage(QWidget):
         self.runner.finished.connect(self._on_finished)
         self._pending = None            # what we asked for, until the run finishes
         self._disk_cache = None         # (when, answer) for the "Logs on disk" card
+        self._last_run_dir = ""         # what the Open folder button opens
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -121,10 +122,28 @@ class FetchPage(QWidget):
         card = Card("Output", "What the script is printing, as it prints it.")
         self.console = Console("Nothing yet — pick a device and press Fetch logs.")
         card.body.addWidget(self.console, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
         self.result = small("", MUTED, 12)
+        self.result.setWordWrap(True)
         self.result.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        card.body.addWidget(self.result)
+        row.addWidget(self.result, 1)
+        # Appears only once there is somewhere to open. "Where did it go" is the
+        # first thing anyone asks after a fetch, and the answer is a path they
+        # would otherwise have to read and retype.
+        self.open_btn = QPushButton("Open folder")
+        self.open_btn.setCursor(Qt.PointingHandCursor)
+        self.open_btn.clicked.connect(self._reveal_run)
+        self.open_btn.hide()
+        row.addWidget(self.open_btn, 0)
+        card.body.addLayout(row)
         return card
+
+    def _reveal_run(self):
+        if self._last_run_dir and not reveal(self._last_run_dir):
+            QMessageBox.information(self, APP_TITLE,
+                                    "That folder isn't on this Mac any more.")
 
     # ── filling it in ─────────────────────────────────────────────────────────
 
@@ -296,6 +315,8 @@ class FetchPage(QWidget):
         self.console.clear()
         self.console.append_text(f"$ {pretty}\n\n")
         self.result.setText("")
+        self.open_btn.hide()
+        self._last_run_dir = ""
         self._set_busy(True, f"Fetching from {host}…")
         self.runner.start(argv, want_run_dir=True, env_extra={"GL_SOURCE": "ui"})
 
@@ -313,6 +334,10 @@ class FetchPage(QWidget):
         self._set_busy(False)
         pending, self._pending = self._pending, None
         if code != 0 or not run_dir:
+            # Nothing landed, so there is nothing to open — and leaving the
+            # button from the last successful fetch would point at the wrong run.
+            self.open_btn.hide()
+            self._last_run_dir = ""
             if code == -1:
                 self.result.setText("Stopped before it finished — nothing was recorded.")
             else:
@@ -328,6 +353,8 @@ class FetchPage(QWidget):
         run = next((r for r in self.win.runs if r.run_dir == run_dir), None)
 
         bits = [f"Saved to {run_dir}"]
+        self._last_run_dir = run.path() if run else ""
+        self.open_btn.setVisible(bool(self._last_run_dir))
         if run:
             bits.append(f"{len(run.files())} file(s), {human_size(run.size())}")
             empty = run.empty_files()
