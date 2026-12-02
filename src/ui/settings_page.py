@@ -204,17 +204,23 @@ class SettingsPage(QWidget):
 
         info = archive.summary(self.win.archive_cap_bytes())
         b = archive.disk_breakdown()
-        parts = [f"{human_size(b['on_disk'])} on disk",
-                 f"{human_size(b['plain'])} plain text"]
-        if b["packed"]:
-            parts.append(f"{human_size(b['packed'])} compressed, holding "
-                         f"{human_size(b['held'])}")
+        # One total, then what it is made of. Listing "on disk" and "plain text"
+        # side by side read as two competing totals rather than a part of a whole.
+        if not b["on_disk"]:
+            line = "No logs on this Mac yet."
+        elif b["packed"]:
+            line = (f"{human_size(b['on_disk'])} on disk — "
+                    f"{human_size(b['plain'])} readable, "
+                    f"{human_size(b['packed'])} gzipped "
+                    f"(holds {human_size(b['held'])}).")
+            if b["saved"]:
+                line += f"  {human_size(b['saved'])} saved."
+        else:
+            line = f"{human_size(b['on_disk'])} on disk, all readable."
         if info["to_compress"]:
-            parts.append(f"{info['to_compress']} run"
-                         f"{'s' if info['to_compress'] != 1 else ''} still to compress")
-        elif b["saved"]:
-            parts.append(f"{human_size(b['saved'])} saved so far")
-        self.archive_note.setText("  ·  ".join(parts))
+            line += (f"  {info['to_compress']} run"
+                     f"{'s' if info['to_compress'] != 1 else ''} still to compress.")
+        self.archive_note.setText(line)
         self.compact_btn.setEnabled(bool(info["to_compress"]) and not self.win._compacting)
         self.auto.blockSignals(True)
         self.auto.setChecked(self.win.auto_update())
