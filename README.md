@@ -78,6 +78,14 @@ brew install fzf jq
 `fzf` powers the `glm` menu; `jq` is used by `glj` to talk to Jira. Neither is
 needed for plain `gl`.
 
+**Claude Code** is needed only by The Lore Keeper's **Analyze** button, and can
+wait until you want it — the app's Settings page walks you through it, and
+[Analysis](#analysis) has the full steps:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
 **Windows** — needs [Git for Windows](https://git-scm.com/download/win), which
 provides both Git Bash and `ssh`. Install it first, then open **Git Bash** (not
 PowerShell, not CMD) and run everything below in that window:
@@ -210,6 +218,89 @@ runs** does it again if you copy folders in by hand.)
 > clock. If the two disagree, a re-download can be shifted by the difference.
 > The window notices and says so on the run's detail panel, using the timestamps
 > in the log files themselves.
+
+### Analysis
+
+Select a run and press **Analyze**. The window reads the whole fetch — every
+service, every line — down to a few kilobytes of evidence, and asks Claude what
+it means. What comes back is a finding, the handful of facts behind it, and an
+explicit list of what these logs cannot settle.
+
+The evidence is built here, not by Claude: the first error and everything that
+cascaded from it, which component raised each one, the warnings that repeat and
+how often, the build every component is on, the instrument serial. Press
+**Show evidence** to read it yourself — it is the same text the analysis was
+given, so any number in the report can be checked against it.
+
+**Every quoted string is checked.** Claude quotes log lines, timestamps and
+source lines; each one is matched back against the evidence character for
+character, and so is every claim that something is *absent*. Anything that does
+not match is flagged on the report itself. This is the one error you could not
+catch by eye — a plausible error message that was never in the logs — so the
+check runs every time, and a report with nothing flagged says so. It does not
+say the reasoning is right. It says nothing was invented.
+
+Then **Copy**, **Save**, or **Post to ticket**, which shows you exactly what
+will be posted, asks before it goes, and will not post the same findings twice.
+
+One analysis takes about 20 seconds and runs on your own Claude account — the
+CLI reports roughly $0.15–0.20 of usage per run.
+
+#### What it needs
+
+Reading a run needs nothing but the logs. Each of these widens what can be said
+about one, and the report names whichever were missing:
+
+| | | |
+|---|---|---|
+| **Claude Code** | required | Without it you still get the evidence. You do not get a root cause. |
+| **device-sw clone** | optional | Resolves `conductor::subsystem:495` to `host/conductor/src/subsystem/mod.rs:495`, read at the exact commit the logs name. |
+| **Jira** | optional | Where the run is attached to a ticket, the instrument, build and environment written on the ticket are checked against what the logs show. |
+
+#### Setting it up
+
+**Settings → Analysis** is the checklist: a dot per prerequisite, what is wrong
+with it, and a **Copy command** button for the fix. Work down it until all
+three are green.
+
+**1. Claude Code.** In a terminal:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+Then sign in once — a browser opens, and you sign in with the account you
+already use for Claude:
+
+```bash
+claude auth login
+```
+
+Back in Settings press **Check again**, then **Ask it something**. That second
+button sends one trivial question and reports what came back. It is worth
+pressing: stored credentials can say *signed in* while a real call fails on an
+expired session, and only an actual call tells the two apart.
+
+**2. device-sw**, if you want findings to cite source. Clone it anywhere:
+
+```bash
+git clone git@github.com:VitalBio/device-sw.git ~/device-sw
+```
+
+Then tick *I have device-sw cloned on this Mac* in Settings and choose the
+folder. The clone is only ever **read** — never checked out, never written to —
+so whatever branch you have open stays exactly where it is. A build that was
+never pushed cannot be resolved, and the report says so rather than guessing.
+
+**3. Jira**, once, in a terminal:
+
+```bash
+glj --setup
+```
+
+It asks for your Jira site, your Jira email, and an API token — full detail
+under [One-time setup](#one-time-setup) below. The same credentials that attach
+logs to a ticket are what let the analysis read one and post back to it.
 
 ### Live
 
@@ -670,3 +761,24 @@ terminal.
 **Every line errors with `$'\r': command not found`** (Windows) — the scripts
 were checked out with CRLF line endings. `.gitattributes` pins them to LF, so
 delete the folder and re-clone.
+
+**Analyze says Claude Code isn't installed, but it is** — an app opened from
+Finder gets a bare `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), which is not where
+the installer puts `claude`. The app looks in the usual places itself, so this
+normally sorts itself out; if it doesn't, check `which claude` in a terminal
+and say so — a path outside `~/.local/bin`, `/opt/homebrew/bin` or
+`/usr/local/bin` needs adding to the list.
+
+**Settings says signed in, but an analysis fails on "OAuth session expired"** —
+stored credentials are not the same as a working call. Press **Ask it
+something** to see the real error, then `claude auth login` in a terminal and
+press **Check again**.
+
+**Findings cite log lines instead of source files** — either device-sw is off
+in Settings, or that build was never pushed to GitHub, in which case the report
+says which commit it couldn't find. Nothing is wrong; there is just no source
+to point at.
+
+**The analysis flags a quotation it says isn't in the evidence** — that is the
+check doing its job. Press **Show evidence** and search for the string. Treat
+the flagged claim as unsupported, whatever the rest of the report says.
