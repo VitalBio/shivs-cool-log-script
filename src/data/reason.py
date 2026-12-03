@@ -325,7 +325,7 @@ def _flatten(text):
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
-def analyse(evidence, timeout=300, model="", should_stop=None):
+def analyze(evidence, timeout=300, model="", should_stop=None):
     """Ask Claude what the evidence means. Never raises.
 
     The evidence goes in on stdin rather than in the argument list: an argv is
@@ -382,7 +382,7 @@ def to_markdown(verdict):
     """The verdict as a section, with its own caveats attached to it."""
     out = ["## What this looks like", ""]
     if not verdict.ok:
-        out += [f"Not analysed: {verdict.error}", ""]
+        out += [f"Not analyzed: {verdict.error}", ""]
         return "\n".join(out)
 
     out += [verdict.text, ""]

@@ -141,7 +141,7 @@ class Tokenising(unittest.TestCase):
 
 
 class TheCall(unittest.TestCase):
-    """analyse() without a model, by standing in for the subprocess."""
+    """analyze() without a model, by standing in for the subprocess."""
 
     def setUp(self):
         from data import analysis_setup
@@ -160,7 +160,7 @@ class TheCall(unittest.TestCase):
     def test_a_good_answer_is_parsed_and_checked(self):
         self.reply('{"result": "**Root cause: gantry (HW). stuck.**\\n\\n- '
                    'Saw `write after close`.", "total_cost_usd": 0.17}')
-        verdict = reason.analyse(EVIDENCE)
+        verdict = reason.analyze(EVIDENCE)
         self.assertTrue(verdict.ok)
         self.assertEqual(verdict.classification, "HW")
         self.assertAlmostEqual(verdict.cost, 0.17)
@@ -169,14 +169,14 @@ class TheCall(unittest.TestCase):
     def test_a_fabricating_answer_is_not_trustworthy(self):
         self.reply('{"result": "- Saw `I2cWriteError(Nack)`.", '
                    '"total_cost_usd": 0.1}')
-        verdict = reason.analyse(EVIDENCE)
+        verdict = reason.analyze(EVIDENCE)
         self.assertTrue(verdict.ok)
         self.assertFalse(verdict.trustworthy())
         self.assertIn("not in the evidence", reason.to_markdown(verdict))
 
     def test_not_determined_is_a_valid_classification(self):
         self.reply('{"result": "**Root cause: unclear (Not determined).**"}')
-        self.assertEqual(reason.analyse(EVIDENCE).classification,
+        self.assertEqual(reason.analyze(EVIDENCE).classification,
                          "Not determined")
 
     def test_a_class_named_further_down_is_not_the_classification(self):
@@ -189,31 +189,31 @@ class TheCall(unittest.TestCase):
         self.reply(_json.dumps({"result":
             "**Root cause: Not determined. It leans hardware.**\n\n"
             "- Cannot separate a fault on M2 (HW) from settings (FW)."}))
-        self.assertEqual(reason.analyse(EVIDENCE).classification,
+        self.assertEqual(reason.analyze(EVIDENCE).classification,
                          "Not determined")
 
     def test_no_class_anywhere_in_the_headline_means_none(self):
         import json as _json
         self.reply(_json.dumps({"result":
             "**Root cause: something odd.**\n\n- (FW) mentioned later."}))
-        self.assertEqual(reason.analyse(EVIDENCE).classification, "")
+        self.assertEqual(reason.analyze(EVIDENCE).classification, "")
 
     def test_an_error_from_the_cli_is_reported_not_raised(self):
         self.reply('{"is_error": true, "result": "OAuth session expired"}')
-        verdict = reason.analyse(EVIDENCE)
+        verdict = reason.analyze(EVIDENCE)
         self.assertFalse(verdict.ok)
         self.assertIn("OAuth", verdict.error)
 
     def test_rubbish_output_does_not_raise(self):
         for payload in ("", "   ", "not json", "{}", '{"result": ""}'):
             self.reply(payload)
-            verdict = reason.analyse(EVIDENCE)
+            verdict = reason.analyze(EVIDENCE)
             self.assertFalse(verdict.ok, payload)
             self.assertTrue(verdict.error, payload)
 
     def test_empty_evidence_is_refused_before_spending_anything(self):
         self.setup.run_claude = lambda *a, **k: self.fail("should not be called")
-        self.assertFalse(reason.analyse("   ").ok)
+        self.assertFalse(reason.analyze("   ").ok)
 
     def test_the_evidence_goes_on_stdin_never_in_the_argument_list(self):
         """A pack carries hostnames, ticket text and whatever symptom someone
@@ -226,7 +226,7 @@ class TheCall(unittest.TestCase):
             return 0, '{"result": "ok"}', ""
 
         self.setup.run_claude = capture
-        reason.analyse(EVIDENCE)
+        reason.analyze(EVIDENCE)
         self.assertEqual(seen["stdin"], EVIDENCE)
         self.assertNotIn(EVIDENCE, " ".join(seen["argv"]))
         self.assertIn("--allowed-tools", seen["argv"])
@@ -236,7 +236,7 @@ class Rendering(unittest.TestCase):
 
     def test_a_failure_says_why_and_claims_nothing(self):
         md = reason.to_markdown(reason.Verdict(error="Claude isn't installed."))
-        self.assertIn("Not analysed", md)
+        self.assertIn("Not analyzed", md)
         self.assertNotIn("Root cause", md)
 
     def test_a_clean_answer_says_what_the_check_does_and_does_not_mean(self):

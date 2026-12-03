@@ -36,7 +36,7 @@ class FetchPage(QWidget):
         self._pending = None            # what we asked for, until the run finishes
         self._disk_cache = None         # (when, answer) for the "Logs on disk" card
         self._last_run_dir = ""         # what the Open folder button opens
-        self._last_run = None           # and what Analyse reads
+        self._last_run = None           # and what Analyze reads
         self._partial = ""              # output can arrive mid-line
 
         root = QVBoxLayout(self)
@@ -157,11 +157,11 @@ class FetchPage(QWidget):
         self.open_btn.clicked.connect(self._reveal_run)
         self.open_btn.hide()
         row.addWidget(self.open_btn, 0)
-        self.analyse_btn = QPushButton("Analyse")
-        self.analyse_btn.setCursor(Qt.PointingHandCursor)
-        self.analyse_btn.clicked.connect(self._analyse_run)
-        self.analyse_btn.hide()
-        row.addWidget(self.analyse_btn, 0)
+        self.analyze_btn = QPushButton("Analyze")
+        self.analyze_btn.setCursor(Qt.PointingHandCursor)
+        self.analyze_btn.clicked.connect(self._analyze_run)
+        self.analyze_btn.hide()
+        row.addWidget(self.analyze_btn, 0)
         card.body.addLayout(row)
 
         self.console = Console(wrap=True)
@@ -176,9 +176,9 @@ class FetchPage(QWidget):
         self.console.setVisible(showing)
         self.details_btn.setText("Hide output" if showing else "Show output")
 
-    def _analyse_run(self):
+    def _analyze_run(self):
         if getattr(self, "_last_run", None) is not None:
-            self.win.analyse_run(self._last_run)
+            self.win.analyze_run(self._last_run)
 
     def _reveal_run(self):
         if self._last_run_dir and not reveal(self._last_run_dir):
@@ -374,7 +374,7 @@ class FetchPage(QWidget):
         self.console.append_text(f"$ {pretty}\n\n")
         self.result.setText("")
         self.open_btn.hide()
-        self.analyse_btn.hide()
+        self.analyze_btn.hide()
         self._last_run_dir = ""
         self._last_run = None
         self.steps.set_steps([driver_label(s) for s in scripts.services_for(device_type)])
@@ -447,7 +447,7 @@ class FetchPage(QWidget):
             # Nothing landed, so there is nothing to open — and leaving the
             # button from the last successful fetch would point at the wrong run.
             self.open_btn.hide()
-            self.analyse_btn.hide()
+            self.analyze_btn.hide()
             self._last_run_dir = ""
             self._last_run = None
             if code == -1:
@@ -469,7 +469,7 @@ class FetchPage(QWidget):
         bits = [f"Saved to {run_dir}"]
         self._last_run_dir = run.path() if run else ""
         self.open_btn.setVisible(bool(self._last_run_dir))
-        self.analyse_btn.setVisible(bool(self._last_run_dir))
+        self.analyze_btn.setVisible(bool(self._last_run_dir))
         self._last_run = run
         if run:
             bits.append(f"{len(run.files())} file(s), {human_size(run.size())}")

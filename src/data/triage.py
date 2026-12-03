@@ -590,7 +590,7 @@ def triage(run_path, max_cascade=25, on_progress=None, should_stop=None):
     if pack.empty and len(pack.empty) == len(pack.logs):
         pack.notes.append(
             "Every log in this run is empty -- journald had no entries for any "
-            "service in the window fetched. There is nothing here to analyse: "
+            "service in the window fetched. There is nothing here to analyze: "
             "re-fetch over a window that covers the failure.")
     elif pack.empty:
         pack.notes.append(

@@ -218,7 +218,7 @@ class MainWindow(QMainWindow):
 
     # ── analysis ──────────────────────────────────────────────────────────────
 
-    def analyse_run(self, run, start=True):
+    def analyze_run(self, run, start=True):
         """Open the Analysis page on a run. Called from History and from the
         button beside Open folder after a fetch."""
         page = self.pages["analysis"]

@@ -8,7 +8,7 @@ until it exists the page is careful not to imply it already has an answer --
 a tool that looks like it concluded something when it only counted things is
 worse than one that plainly counted things.
 
-The run comes from wherever the user was: History's Analyse button, or the one
+The run comes from wherever the user was: History's Analyze button, or the one
 next to Open folder after a fetch. Both land here with the run already chosen.
 """
 
@@ -38,7 +38,7 @@ from ui.widgets import PageHeader
 # app, so it runs on the pool and reports back.
 
 class Result:
-    """Everything one press of Analyse produced.
+    """Everything one press of Analyze produced.
 
     Bundled rather than added to the signal as it grows: the pack, the source
     citations and the ticket arrive together and are read together, and three
@@ -128,7 +128,7 @@ class TriageJob(QRunnable):
             evidence = pack.to_markdown(sources=sources)
             if issue is not None:
                 evidence = jira.to_markdown(issue, pack) + "\n---\n\n" + evidence
-            verdict = reason.analyse(evidence, should_stop=lambda: self._stop)
+            verdict = reason.analyze(evidence, should_stop=lambda: self._stop)
 
         self.signals.done.emit(
             self.token, Result(pack, sources, issue, issue_error, verdict))
@@ -241,7 +241,7 @@ class AnalysisPage(QWidget):
         card.body.addSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.run_btn = QPushButton("Analyse this run")
+        self.run_btn = QPushButton("Analyze this run")
         self.run_btn.setObjectName("primary")
         self.run_btn.setCursor(Qt.PointingHandCursor)
         self.run_btn.clicked.connect(self._start)
@@ -314,16 +314,16 @@ class AnalysisPage(QWidget):
 
     def _show_empty(self):
         self.view.setHtml(report.document(
-            "Nothing analysed yet.\n\n"
-            "Choose a run in History and press **Analyse this run**, or fetch "
-            "one and press **Analyse** beside Open folder."))
+            "Nothing analyzed yet.\n\n"
+            "Choose a run in History and press **Analyze this run**, or fetch "
+            "one and press **Analyze** beside Open folder."))
         self.note.setText("")
         self._set_enabled()
 
     def _set_enabled(self):
         has_run = self.run is not None and self.run.exists()
         self.run_btn.setEnabled(has_run and not self._busy)
-        self.run_btn.setText("Working…" if self._busy else "Analyse this run")
+        self.run_btn.setText("Working…" if self._busy else "Analyze this run")
         self.stop_btn.setVisible(self._busy)
         has_pack = self.pack is not None
         self.evidence_btn.setEnabled(has_pack)
@@ -446,7 +446,7 @@ class AnalysisPage(QWidget):
         bits = []
         verdict = self.verdict
         if verdict is None:
-            bits.append("read, but not analysed")
+            bits.append("read, but not analyzed")
         elif not verdict.ok:
             bits.append(f"Claude could not answer: {verdict.error}")
         else:
@@ -587,7 +587,7 @@ class AnalysisPage(QWidget):
         elif self._busy:
             out.append("Reading…")
         else:
-            out += ["## Not analysed", "",
+            out += ["## Not analyzed", "",
                     "The run was read, but nothing judged it. The evidence is "
                     "below.", ""]
 
