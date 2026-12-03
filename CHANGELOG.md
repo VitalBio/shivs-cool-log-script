@@ -1,5 +1,69 @@
 # Changelog
 
+<!-- A section here IS the release body and IS the Slack post: the workflow
+     reads it at tag time (scripts/release_notes.py), so the entry has to be
+     committed BEFORE the tag is pushed. Editing the release afterwards comes
+     too late -- Slack has already posted whatever was there. -->
+
+## v3.3.1
+
+**Attaching to a ticket now shows the same row of circles a fetch does.**
+
+Pick a run in History, press **Attach to Jira**, and the five drivers light up
+one at a time — CC, CH, CDTR, HT, IA — exactly as they do on a fetch. The
+question you are actually asking while you wait is which one it is sitting on,
+and a scrolling wall of terminal text was a poor way to answer it.
+
+- A run too large for Jira goes up as one compressed archive instead of five
+  files. That is one circle, and it says **ALL**.
+- **Re-download this window** draws the row too, for the same reason.
+- The terminal box is gone from that panel. When something fails you get one
+  red line saying what — the uploader's own words, naming the file and the
+  reason — and the circle that failed goes red with a cross. Nothing is lost:
+  a failure says more than it used to, and a success no longer says anything
+  you don't need.
+- The Fetch page is unchanged — its **Show output** button is still there, and
+  still opens by itself when a fetch goes wrong.
+
+## v3.3.0
+
+**A run can now explain itself. Select a run, press Analyze, and read one
+paragraph instead of 27,000 lines.**
+
+The app reads the whole fetch down to a few kilobytes of evidence — the first
+error and what cascaded from it, which component raised each one, the warnings
+that repeat and how many times, the build every component is on — and then
+asks Claude what it means. You get a finding, the handful of facts behind it,
+and an explicit list of what the logs do *not* settle.
+
+- **It says where in the code.** Each error carries its source file and line
+  from the device-sw commit that build was made from, so
+  `conductor::subsystem:495` reads as `host/conductor/src/subsystem/mod.rs:495`.
+  If that build was never pushed, it says so rather than guessing.
+- **It reads the ticket.** Where a run is attached to a Jira ticket, the
+  instrument, the build and the environment on the ticket are checked against
+  what the logs actually show, and disagreements are called out.
+- **It checks its own homework.** Every log string Claude quotes is matched
+  back against the evidence, character for character, and so is every "there
+  is no X here". Anything that does not match is flagged on the report. This
+  catches a plausible-looking error message that was never in the logs — the
+  one failure mode you would not spot by eye. It does not say the reasoning is
+  right; it says nothing was invented.
+- **Post it to the ticket.** Copy, Save, or post the findings as a Jira
+  comment. It shows you exactly what will be posted and asks first, and it
+  will not post the same thing twice.
+- Evidence is behind a button, not in your way. Open it when you want to check
+  a number yourself.
+
+One analysis takes about 20 seconds and runs on your own Claude account — the
+CLI reports roughly $0.15–0.20 of usage per run.
+
+**Also fixed**
+
+- A ticket picked up from History could be recorded as `V1P-1234,
+  https://…/browse/V1P-1234` and then rejected as not a ticket key. Any
+  spelling — key, link, or board URL — is now read as the one ticket.
+
 ## v3.2.2
 
 **A fetch where the device logged nothing reported as a clean run.**

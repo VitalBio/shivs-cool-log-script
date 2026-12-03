@@ -32,6 +32,13 @@ jobs:
             exit 1
           fi
 
+      # Before anything is built, because this is the one mistake that cannot
+      # be fixed afterwards: Slack posts the release body the moment the
+      # release is published, and editing it later changes the page only.
+      - name: Check the changelog has an entry for this tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python scripts/release_notes.py --check "$GITHUB_REF_NAME"
+
       - name: Build app
         run: ./scripts/build_mac.sh
 

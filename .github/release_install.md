@@ -24,7 +24,43 @@ retrying, because the error is misleading.
 5. When it finishes, open a **new** Terminal window so `gl`, `glm` and `glj`
    work, and find **The Lore Keeper** with **⌘ Space**.
 
-To attach logs to a Jira ticket, set that up once with `glj --setup`.
+## Turning on Analyze, and Jira (once each)
+
+Fetching needs none of this. **Settings → Analysis** is the checklist — a dot
+per item, what is wrong with it, and a **Copy command** button for the fix.
+
+**Claude Code**, which is what reads a run and tells you what went wrong:
+
+```
+curl -fsSL https://claude.ai/install.sh | bash
+claude auth login
+```
+
+Then press **Check again** in Settings, and **Ask it something** — stored
+credentials can say *signed in* while a real call fails, and only an actual
+call tells those apart.
+
+**device-sw**, optional, which turns `conductor::subsystem:495` into a file and
+a line number. Clone it anywhere, tick *I have device-sw cloned on this Mac*,
+and point Settings at the folder. It is only ever read — never checked out,
+never written to.
+
+```
+git clone git@github.com:VitalBio/device-sw.git ~/device-sw
+```
+
+**Jira**, which attaches logs to a ticket and lets an analysis read one and
+post back. Create an API token at
+[id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens),
+then:
+
+```
+glj --setup
+```
+
+It asks for your Jira site, your Jira email and the token. The token isn't
+shown as you type, is saved readable only by you, and never goes on a command
+line.
 
 ## Update
 
