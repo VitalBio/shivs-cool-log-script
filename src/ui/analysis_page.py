@@ -362,7 +362,11 @@ class AnalysisPage(QWidget):
         if run.ticket:
             bits.append(f"on {run.ticket}")
             if not self.ticket.text().strip():
-                self.ticket.setText(run.ticket)
+                # A run can be attached to more than one ticket, and History
+                # hands them over as one comma-separated string. The box takes
+                # one; the rest stay visible in the line above it.
+                keys = jira.keys_from(run.ticket)
+                self.ticket.setText(keys[0] if keys else run.ticket)
         if run.exists():
             bits.append(f"{len(run.files())} logs")
             if run.compressed():
@@ -634,9 +638,16 @@ class AnalysisPage(QWidget):
                 # instrument, and says nothing about whether the symptom the
                 # ticket describes is the failure in these logs.
                 agreed = [n.topic for n in notes if n.agrees]
-                lines.append(f"- {self.issue.key} — {self.issue.summary[:70]}"
-                             + (f" · {' and '.join(agreed)} match"
-                                if agreed else " · nothing to check it against"))
+                tail = (f" · {' and '.join(agreed)} match" if agreed else
+                        " · it states no build or instrument, so there was "
+                        "nothing to check against the logs")
+                lines.append(f"- {self.issue.key} — "
+                             f"{self.issue.summary[:70]}{tail}")
+            others = [k for k in jira.keys_from(self.ticket.text())
+                      if k != self.issue.key]
+            if others:
+                lines.append("- Also attached to " + ", ".join(others)
+                             + " — only the first was read.")
             if not self.issue.reproducible:
                 lines.append("- The ticket does not say whether this "
                              "reproduces. Worth filling in.")

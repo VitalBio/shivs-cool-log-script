@@ -269,7 +269,11 @@ class MainWindow(QMainWindow):
             import shutil
             shutil.rmtree(temp_root, ignore_errors=True)
         if code == 0:
-            history.set_ticket(run_dir, ticket)
+            # The uploader records the attach itself, with the key normalised
+            # and only for folders that are really runs. Writing it here as
+            # well put the same attach on file twice in two spellings, which
+            # History then joined with a comma. The scripts are the engine;
+            # this is one of the places that stopped being true.
             self.reload_history()
             msg = f"Attached to {ticket}."
             if result_label is not None:

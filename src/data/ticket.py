@@ -59,6 +59,50 @@ FIELDS = {
 # PROD-8990, V1P-1234. Case-folded before use.
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,9}-\d{1,6}$")
 
+# The same key, however it arrives. People paste links, History can hold more
+# than one ticket for a run, and the uploader accepts all of these already --
+# so this is the uploader's normalize_ticket, in Python, applied to the same
+# shapes:
+#
+#   V1P-6049
+#   https://site.atlassian.net/browse/V1P-6049
+#   https://site.atlassian.net/browse/V1P-6049?atlOrigin=eyJp...
+#   https://site.atlassian.net/jira/software/projects/X/boards/1?selectedIssue=V1P-6049
+#   V1P-6049, https://site.atlassian.net/browse/V1P-6049
+#
+# A query parameter is checked before the path, because a board URL has no
+# /browse/ segment at all.
+_KEY = r"[A-Za-z][A-Za-z0-9]{1,9}-\d{1,6}"
+SELECTED_RE = re.compile(rf"[?&]selectedIssue=({_KEY})", re.I)
+BROWSE_RE = re.compile(rf"/browse/({_KEY})", re.I)
+LOOSE_RE = re.compile(rf"(?<![A-Za-z0-9/-])({_KEY})(?![A-Za-z0-9-])")
+
+
+def keys_from(text):
+    """Every distinct ticket key in a piece of text, in the order they appear.
+
+    A link and the bare key spell the same ticket, so they fold together. That
+    is the whole bug this exists for: History recorded one attach twice, once
+    as `V1P-6049` and once as the URL, joined them with a comma, and handed
+    the result to something expecting a key.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    found = []
+    for pattern in (SELECTED_RE, BROWSE_RE, LOOSE_RE):
+        for key in pattern.findall(text):
+            key = key.upper()
+            if key not in found:
+                found.append(key)
+    return found
+
+
+def key_from(text):
+    """The first ticket key in a piece of text, or ""."""
+    keys = keys_from(text)
+    return keys[0] if keys else ""
+
 # `Device-SW: v4.20.12` and `SW: 4.20.11-191fe0d`. The commit is optional and
 # only some builds carry it.
 VERSION_RE = re.compile(r"\bv?(\d+\.\d+\.\d+)(?:[-_]([0-9a-f]{6,40}))?\b")
@@ -407,11 +451,13 @@ def _curl(url, args=(), timeout=60):
 
 def fetch(key):
     """A ticket by key. (Ticket or None, detail)."""
-    key = (key or "").strip().upper()
-    if not key:
+    asked = (key or "").strip()
+    if not asked:
         return None, "No ticket given."
-    if not KEY_RE.match(key):
-        return None, f"`{key}` doesn't look like a ticket key (e.g. PROD-8990)."
+    key = key_from(asked)
+    if not key:
+        return None, (f"`{asked[:60]}` doesn't look like a ticket key or a "
+                      "ticket link (e.g. PROD-8990).")
 
     wanted = ["summary", "status", "issuetype", "reporter", "created",
               "description"] + [field for field, _ in FIELDS.values()]
@@ -733,9 +779,9 @@ def post_comment(key, markdown, allow_duplicate=False):
     """
     from data import adf
 
-    key = (key or "").strip().upper()
-    if not KEY_RE.match(key):
-        return False, f"`{key}` doesn't look like a ticket key."
+    asked, key = (key or "").strip(), key_from(key)
+    if not key:
+        return False, f"`{asked[:60]}` doesn't look like a ticket key."
     if not (markdown or "").strip():
         return False, "There is nothing to post."
     if adf.too_long(markdown):

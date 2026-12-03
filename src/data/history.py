@@ -15,7 +15,7 @@ import os
 import re
 from datetime import datetime, timedelta
 
-from data import archive, scripts
+from data import archive, ticket, scripts
 
 HISTORY_FILE = os.path.join(scripts.LOG_ROOT, ".gl_history.jsonl")
 
@@ -322,10 +322,19 @@ def set_coverage(run_dir, first, last):
              "last": last.strftime(ISO_FMT) if last else ""})
 
 
-def set_ticket(run_dir, ticket):
-    """Note that a run was attached to a Jira ticket. Appends, so nothing is rewritten."""
+def set_ticket(run_dir, key):
+    """Note that a run was attached to a Jira ticket.
+
+    The uploader writes this record itself when an attach succeeds, so the app
+    calling it too put the same attach on file twice in two spellings. Kept
+    for anything that genuinely has no script behind it, and normalised now so
+    a second writer cannot disagree with the first.
+    """
+    key = ticket.key_from(key)
+    if not key:
+        return
     _append({"kind": "ticket", "at": datetime.now().strftime(ISO_FMT),
-             "run_dir": run_dir, "ticket": ticket})
+             "run_dir": run_dir, "ticket": key})
 
 
 def _read_lines():
@@ -352,9 +361,17 @@ def load():
         if not key:
             continue
         if kind == "ticket":
+            # Folded on the key rather than on the text. The uploader records
+            # the normalised key and older versions of this app recorded
+            # whatever was typed, so the same attach can be on file twice --
+            # once as `V1P-6049`, once as its URL. Comparing the raw strings
+            # kept both and joined them with a comma, which is not a ticket.
+            # The log is append-only, so this is fixed on the way out and no
+            # history is rewritten.
             tickets.setdefault(key, [])
-            if rec.get("ticket") and rec["ticket"] not in tickets[key]:
-                tickets[key].append(rec["ticket"])
+            for found in ticket.keys_from(rec.get("ticket", "")):
+                if found not in tickets[key]:
+                    tickets[key].append(found)
         elif kind == "coverage":
             covers[key] = (rec.get("first", ""), rec.get("last", ""))
         else:

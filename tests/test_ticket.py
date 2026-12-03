@@ -247,6 +247,49 @@ class Rendering(unittest.TestCase):
 
 
 class Keys(unittest.TestCase):
+    """However the key arrives, it is the same ticket."""
+
+    def test_the_string_history_actually_produced(self):
+        """The bug. The uploader recorded the normalised key and the app
+        recorded what was typed, so one attach was on file twice; History
+        joined them with a comma and handed that to fetch()."""
+        both = "V1P-6049, https://vitalbio.atlassian.net/browse/V1P-6049"
+        self.assertEqual(T.keys_from(both), ["V1P-6049"])
+        self.assertEqual(T.key_from(both), "V1P-6049")
+
+    def test_links_in_every_shape_the_uploader_accepts(self):
+        for text in (
+                "V1P-6049",
+                "  v1p-6049  ",
+                "https://vitalbio.atlassian.net/browse/V1P-6049",
+                "https://vitalbio.atlassian.net/browse/V1P-6049?atlOrigin=eyJwIjo",
+                "https://vitalbio.atlassian.net/browse/V1P-6049#comment-1",
+                "see https://vitalbio.atlassian.net/browse/V1P-6049 for more"):
+            self.assertEqual(T.key_from(text), "V1P-6049", text)
+
+    def test_a_board_link_carries_its_key_in_the_query(self):
+        """No /browse/ segment at all, so the parameter is checked first."""
+        self.assertEqual(T.key_from(
+            "https://vitalbio.atlassian.net/jira/software/projects/V1P/"
+            "boards/12?selectedIssue=V1P-6049"), "V1P-6049")
+
+    def test_two_real_tickets_stay_two(self):
+        self.assertEqual(T.keys_from("PROD-8990, V1P-6049"),
+                         ["PROD-8990", "V1P-6049"])
+
+    def test_nothing_ticket_like_yields_nothing(self):
+        for text in ("", "   ", "nonsense", "a run folder", None):
+            self.assertEqual(T.keys_from(text), [], repr(text))
+
+    def test_a_run_folder_name_is_not_mistaken_for_a_key(self):
+        self.assertEqual(
+            T.keys_from("LOGS_12_03_26/proto-0028/12-03-26T09-46-46"), [])
+
+    def test_fetch_accepts_a_link(self):
+        """It should not be refused before the request is even made."""
+        self.assertEqual(
+            T.key_from("https://vitalbio.atlassian.net/browse/V1P-6049"),
+            "V1P-6049")
 
     def test_junk_is_refused_before_any_request_is_made(self):
         for bad in ("", "   ", "not a key", "1234", "PROD", "PROD-", "../etc"):
