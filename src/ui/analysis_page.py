@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
 from app_info import APP_TITLE
-from data import analysis_setup, config, source, triage
+from data import analysis_setup, config, reason, source, triage
 from data import ticket as jira
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
@@ -118,6 +118,40 @@ class TriageJob(QRunnable):
         self.signals.done.emit(self.token, Result(pack, sources, issue, issue_error))
 
 
+class _ReasonSignals(QObject):
+    done = pyqtSignal(int, object)                  # token, reason.Verdict
+
+
+class ReasonJob(QRunnable):
+    """Ask Claude what the evidence means.
+
+    Its own press rather than part of reading a run. Reading is free and takes
+    under a second; this costs real money and about half a minute, and a
+    button that quietly spends is a button people stop trusting. The evidence
+    is passed in whole, already rendered, so what the model saw is exactly
+    what the page is showing.
+    """
+
+    def __init__(self, token, evidence):
+        super().__init__()
+        self.token = token
+        self.evidence = evidence
+        self.signals = _ReasonSignals()
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    @pyqtSlot()
+    def run(self):
+        try:
+            verdict = reason.analyse(self.evidence,
+                                     should_stop=lambda: self._stop)
+        except Exception as exc:                     # never kill the pool
+            verdict = reason.Verdict(error=f"{type(exc).__name__}: {exc}")
+        self.signals.done.emit(self.token, verdict)
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -131,6 +165,9 @@ class AnalysisPage(QWidget):
         self.sources = {}          # where: Location, when device-sw is on
         self.issue = None          # a ticket.Ticket, when one was asked for
         self.issue_error = ""
+        self.verdict = None        # reason.Verdict, once asked for
+        self._thinking = False
+        self._reason_job = None
         self._busy = False
         self._token = 0            # which read the page is waiting for
         self._job = None
@@ -241,6 +278,9 @@ class AnalysisPage(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(8)
+        self.ask_btn = QPushButton("Ask Claude what it means")
+        self.ask_btn.clicked.connect(self._ask)
+        row.addWidget(self.ask_btn)
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.clicked.connect(self._copy)
         row.addWidget(self.copy_btn)
@@ -266,10 +306,22 @@ class AnalysisPage(QWidget):
         has_run = self.run is not None and self.run.exists()
         self.run_btn.setEnabled(has_run and not self._busy)
         self.run_btn.setText("Reading…" if self._busy else "Read this run")
-        self.stop_btn.setVisible(self._busy)
+        self.stop_btn.setVisible(self._busy or self._thinking)
         has_pack = self.pack is not None
         self.copy_btn.setEnabled(has_pack)
         self.save_btn.setEnabled(has_pack and has_run)
+        self.ask_btn.setEnabled(has_pack and not self._thinking
+                                and bool(analysis_setup.claude_path()))
+        self.ask_btn.setText("Thinking…" if self._thinking
+                             else "Ask Claude what it means")
+        if not analysis_setup.claude_path():
+            self.ask_btn.setToolTip("Claude Code isn't installed on this Mac. "
+                                    "Everything else here works without it.")
+        else:
+            self.ask_btn.setToolTip(
+                "Sends the report above to Claude and asks for a root cause. "
+                "Takes about half a minute and costs a few cents. Every string "
+                "it quotes is checked back against the evidence.")
 
     def set_run(self, run, start=False):
         """Point the page at a run. `start` reads it straight away."""
@@ -278,6 +330,7 @@ class AnalysisPage(QWidget):
         self.sources = {}
         self.issue = None
         self.issue_error = ""
+        self.verdict = None
         if run is None:
             self.subject.setText("No run chosen yet.")
             self.subject_sub.setText("")
@@ -314,6 +367,7 @@ class AnalysisPage(QWidget):
         self.sources = {}
         self.issue = None
         self.issue_error = ""
+        self.verdict = None
         self._token += 1
         self._set_enabled()
         self.note.setText("Reading…")
@@ -375,6 +429,48 @@ class AnalysisPage(QWidget):
         self.note.setText(" — ".join(bits) + ".")
         self._set_enabled()
 
+    # -- asking ------------------------------------------------------------
+
+    def _ask(self):
+        """Send what is on screen to Claude, and show what comes back."""
+        if self.pack is None or self._thinking:
+            return
+        self._thinking = True
+        self._token += 1
+        self.verdict = None
+        self._set_enabled()
+        self.note.setText("Asking Claude… this usually takes half a minute.")
+        self.win.set_busy(True, "Asking Claude…")
+        # Exactly the text on screen, so what it was asked about and what the
+        # reader is looking at cannot drift apart.
+        self._reason_job = ReasonJob(self._token, self._with_context(self.pack))
+        self._reason_job.signals.done.connect(self._thought)
+        QThreadPool.globalInstance().start(self._reason_job)
+
+    def _thought(self, token, verdict):
+        if token != self._token:
+            return                      # a question the page moved on from
+        self._thinking = False
+        self._reason_job = None
+        self.win.set_busy(False, "")
+        self.verdict = verdict
+        self.view.setMarkdown(self._with_context(self.pack))
+        if not verdict.ok:
+            self.note.setText(f"Claude could not answer: {verdict.error}")
+        else:
+            bits = [f"{verdict.classification or 'no classification'}",
+                    f"{verdict.seconds:.0f}s"]
+            if verdict.cost:
+                bits.append(f"${verdict.cost:.2f}")
+            if verdict.unsupported:
+                bits.append(f"{len(verdict.unsupported)} quotation(s) did not "
+                            "check out — see the box under the answer")
+            elif verdict.quoted:
+                bits.append(f"all {verdict.quoted} quotations found in the "
+                            "evidence")
+            self.note.setText(" — ".join(bits) + ".")
+        self._set_enabled()
+
     def _repo(self):
         """The device-sw clone, or "" -- the opt-in is checked here, once.
 
@@ -401,6 +497,8 @@ class AnalysisPage(QWidget):
         key = self.ticket.text().strip()
 
         head = []
+        if self.verdict is not None:
+            head += [reason.to_markdown(self.verdict)]
         if symptom:
             head += ["## Reported", "",
                      f"- Symptom, as described: *{symptom}*", ""]
@@ -422,8 +520,10 @@ class AnalysisPage(QWidget):
             return md
         # Said once, where it governs everything above it, rather than once
         # per section. The divider is the line it refers to.
-        head += ["_Everything above this line is reported. Everything below it "
-                 "was counted from the logs._", ""]
+        above = ("A reading of the evidence, and what was reported"
+                 if self.verdict is not None else "Reported")
+        head += [f"_Above this line: {above.lower()}. Below it: what was "
+                 "counted from the logs._", ""]
         return "\n".join(head) + "\n---\n\n" + md
 
     # -- taking it away -----------------------------------------------------
@@ -456,10 +556,17 @@ class AnalysisPage(QWidget):
         if self.run is not None:
             self._set_enabled()
 
+    def _stop_thinking(self):
+        if self._reason_job is not None:
+            self._reason_job.cancel()
+        self._thinking = False
+        self._reason_job = None
+
     def stop(self):
-        """Give up on the current read. Closing the window calls this too."""
+        """Give up on whatever is running. Closing the window calls this too."""
         if self._job is not None:
             self._job.cancel()
+        self._stop_thinking()
         self._token += 1                    # disown whatever it reports
         self._busy = False
         self._job = None

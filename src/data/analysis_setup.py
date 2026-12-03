@@ -91,7 +91,7 @@ def claude_path():
     return _memo("claude_path", find, ttl=60.0)
 
 
-def _run(argv, timeout=15):
+def _run(argv, timeout=15, stdin=None):
     """A short command, with its own environment sorted out.
 
     Two things a launched-from-Finder app cannot take for granted.
@@ -121,10 +121,20 @@ def _run(argv, timeout=15):
             env["USER"] = os.path.basename(env["HOME"])
     try:
         done = subprocess.run(argv, capture_output=True, text=True,
-                              timeout=timeout, env=env)
+                              timeout=timeout, env=env, input=stdin)
         return done.returncode, done.stdout, done.stderr
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, "", str(exc)
+
+
+def run_claude(argv, stdin=None, timeout=300):
+    """A Claude Code call, with the environment sorted out and input on stdin.
+
+    Public because the reasoning step needs the same PATH and USER handling
+    that every other call here needs, and because a pack full of hostnames and
+    ticket text has no business being in an argv that any process can read.
+    """
+    return _run(argv, timeout=timeout, stdin=stdin)
 
 
 def claude_auth():
