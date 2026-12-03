@@ -31,6 +31,8 @@ import re
 from collections import Counter, OrderedDict
 from datetime import datetime
 
+from data import archive
+
 # ---------------------------------------------------------------------------
 # Line format
 #
@@ -66,12 +68,10 @@ MODULE_RE = re.compile(r"^(?P<path>.+?):(?P<line>\d+)$")
 LEVELS = ("ERROR", "WARN", "INFO", "DEBUG", "TRACE")
 LOUD = ("ERROR", "WARN")
 
-# journald's own notes, not log lines. `-- No entries --` is what a service
-# writes when the window held nothing at all: the file is 16 bytes, so a check
-# on file size calls it non-empty, and a run where every service returned this
-# looks like a successful fetch until someone opens it.
-JOURNALD_NOTE = ("-- No entries --", "-- Reboot --", "-- Logs begin at",
-                 "-- Journal begins at", "-- No entries")
+# journald's own notes, not log lines. One list, kept in archive, because the
+# empty-run check and this parser have to agree on what counts as content --
+# two copies of it would drift the first time journald words one differently.
+JOURNALD_NOTE = tuple(n.decode() for n in archive.JOURNALD_NOTE)
 
 
 def _is_journald_note(raw):
