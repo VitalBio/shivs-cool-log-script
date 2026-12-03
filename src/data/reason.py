@@ -35,8 +35,8 @@ from data import analysis_setup
 # of the team's, arrived at by comparison: the long multi-section writeup was
 # judged worse for a ticket. Nobody reads a wall of text under a bug.
 FORMAT = """\
-**Root cause: <cause> (<SW/FW/Driver/HW/Network/Not determined>). <one clause \
-on what that means>.**
+**Root cause: <the cause in a few words> (<SW/FW/Driver/HW/Network/Not \
+determined>). <one sentence on what that means>.**
 
 - <key log evidence: counts, time span, exact error strings>
 - <code reference: file path and line, where the pack gives one>
@@ -123,6 +123,12 @@ until something shows otherwise.
 nothing: say which it is and that one of the two accounts is of a different \
 run.
 - Always include the Unverified bullet, even when the diagnosis is clear.
+- Keep each bullet to one or two sentences. This is read under a bug report, \
+not in a document: a bullet that runs to eight lines is a paragraph wearing a \
+dot, and the reader loses the claim in it. Quote the strings that matter and \
+leave out the ones that only pad the count.
+- The opening line names the cause in a few words and then the class in \
+brackets. Do not put the class in the cause as well.
 
 Answer in exactly this shape, and nothing else -- no preamble, no headings \
 beyond these, one line per bullet:

@@ -121,6 +121,30 @@ class Inline(unittest.TestCase):
         self.assertEqual(nodes[0]["text"], "bold")
         self.assertIn("strong", marks_of(nodes))
 
+    def test_italics_in_both_spellings(self):
+        """These rendered as literal underscores and asterisks on screen,
+        because the parser only knew about bold."""
+        for text in ("_Written by Claude._", "*Written by Claude.*"):
+            nodes = adf.inline(text)
+            self.assertIn("em", marks_of(nodes), text)
+            self.assertEqual(nodes[0]["text"], "Written by Claude.", text)
+
+    def test_snake_case_is_not_two_words_with_emphasis_between(self):
+        """`app.init_temp_control_failed` is a function name."""
+        for text in ("app.init_temp_control_failed", "a_b and c_d"):
+            nodes = adf.inline(text)
+            self.assertNotIn("em", marks_of(nodes), text)
+            self.assertEqual(nodes[0]["text"], text, text)
+
+    def test_bold_is_not_read_as_two_italics(self):
+        nodes = adf.inline("**Root cause**")
+        self.assertIn("strong", marks_of(nodes))
+        self.assertNotIn("em", marks_of(nodes))
+
+    def test_stars_inside_a_code_span_stay_literal(self):
+        nodes = adf.inline("`literal *stars* and _bars_`")
+        self.assertEqual(nodes[0]["text"], "literal *stars* and _bars_")
+
     def test_plain_text_survives_untouched(self):
         self.assertEqual(adf.inline("just words")[0]["text"], "just words")
 

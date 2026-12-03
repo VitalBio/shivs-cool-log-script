@@ -23,6 +23,7 @@ from app_info import APP_TITLE, APP_VERSION
 from data import analysis_setup, config, reason, source, triage
 from data import ticket as jira
 from data.triage import _clock
+from ui import report
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
 from ui.widgets import PageHeader
@@ -272,17 +273,19 @@ class AnalysisPage(QWidget):
         card.body.addWidget(self.note)
 
         self.view = QTextBrowser()
-        self.view.setOpenExternalLinks(False)
+        self.view.setOpenExternalLinks(True)
         self.view.setMinimumHeight(360)
         self.view.setStyleSheet(
             f"QTextBrowser {{ border:1px solid {BORDER}; border-radius:8px; "
-            f"padding:12px; background:#FFFFFF; color:{INK}; }}")
-        # QFont takes one family, not a CSS list -- given a list it matches
-        # nothing and Qt spends time resolving aliases before falling back.
-        font = QFont("Menlo")
-        font.setStyleHint(QFont.Monospace)
-        font.setPointSize(11)
+            f"padding:18px 20px; background:#FFFFFF; color:{INK}; }}")
+        # Set as the app sets everything else. This was Menlo at 11pt, which
+        # made a finding look like the log line next to it; monospace now
+        # appears only around strings where the characters matter.
+        font = QFont(report.sans())
+        font.setPointSize(13)
         self.view.setFont(font)
+        self.view.document().setDefaultStyleSheet(report.style())
+        self.view.document().setDocumentMargin(0)
         card.body.addWidget(self.view, 1)
 
         row = QHBoxLayout()
@@ -310,10 +313,10 @@ class AnalysisPage(QWidget):
     # -- state --------------------------------------------------------------
 
     def _show_empty(self):
-        self.view.setMarkdown(
-            "Nothing read yet.\n\n"
-            "Choose a run in History and press **Analyse**, or fetch one and "
-            "press **Analyse** beside Open folder.")
+        self.view.setHtml(report.document(
+            "Nothing analysed yet.\n\n"
+            "Choose a run in History and press **Analyse this run**, or fetch "
+            "one and press **Analyse** beside Open folder."))
         self.note.setText("")
         self._set_enabled()
 
@@ -395,7 +398,7 @@ class AnalysisPage(QWidget):
         self._token += 1
         self._set_enabled()
         self.note.setText("Reading…")
-        self.view.setMarkdown("")
+        self.view.setHtml("")
         self.win.set_busy(True, "Reading the run…")
         self._job = TriageJob(self._token, self.run.path(), repo=self._repo(),
                               issue_key=self.ticket.text().strip())
@@ -424,8 +427,8 @@ class AnalysisPage(QWidget):
         self.win.set_busy(False, "")
         if result.error:
             self.note.setText("")
-            self.view.setMarkdown(
-                f"Could not read the run.\n\n```\n{result.error}\n```")
+            self.view.setHtml(report.document(
+                f"## Could not read the run\n\n```\n{result.error}\n```"))
             self._set_enabled()
             return
 
@@ -435,7 +438,7 @@ class AnalysisPage(QWidget):
         self.issue = result.issue
         self.issue_error = result.issue_error
         self.verdict = result.verdict
-        self.view.setMarkdown(self._with_context(pack))
+        self.view.setHtml(report.document(self._with_context(pack)))
 
         # One line, and it reports the analysis rather than the parse. What
         # was counted is in the report; what it cost is not, and people should
@@ -463,7 +466,7 @@ class AnalysisPage(QWidget):
         if self.pack is None:
             return
         self._show_evidence = not self._show_evidence
-        self.view.setMarkdown(self._with_context(self.pack))
+        self.view.setHtml(report.document(self._with_context(self.pack)))
         self._set_enabled()
 
     # -- posting -----------------------------------------------------------
@@ -522,7 +525,11 @@ class AnalysisPage(QWidget):
         lay.addWidget(warn)
 
         view = QTextBrowser()
-        view.setMarkdown(body)
+        # The stylesheet has to be set before the html, or the document is
+        # already laid out by the time it arrives and nothing changes.
+        view.document().setDefaultStyleSheet(report.style())
+        view.document().setDocumentMargin(0)
+        view.setHtml(report.document(body))
         view.setOpenExternalLinks(True)
         lay.addWidget(view, 1)
 

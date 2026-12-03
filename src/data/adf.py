@@ -33,6 +33,11 @@ TABLE_RE = re.compile(r"^\s*\|.*\|\s*$")
 # Inline, in the order they are tried. Bold before italic so `**x**` is not
 # read as two italics.
 BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.S)
+# Italic, both spellings. Neither may swallow a bold marker, and the
+# underscore form must not fire inside snake_case -- `init_temp_control` is a
+# function name, not two words with something emphasised between them.
+EM_STAR_RE = re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)\*(?!\*)")
+EM_BAR_RE = re.compile(r"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])")
 CODE_RE = re.compile(r"`([^`\n]+)`")
 LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 BARE_LINK_RE = re.compile(r"<(https?://[^>\s]+)>")
@@ -214,6 +219,7 @@ def _scan(text, marks):
     while text:
         best = None
         for pattern, kind in ((CODE_RE, "code"), (BOLD_RE, "strong"),
+                              (EM_STAR_RE, "em"), (EM_BAR_RE, "em"),
                               (LINK_RE, "link"), (BARE_LINK_RE, "bare"),
                               (URL_RE, "url")):
             found = pattern.search(text)
@@ -231,8 +237,8 @@ def _scan(text, marks):
             # No recursion: the point of a code mark is that its contents are
             # literal.
             out.append(_text(found.group(1), (marks or []) + [{"type": "code"}]))
-        elif kind == "strong":
-            out.extend(_scan(found.group(1), (marks or []) + [{"type": "strong"}]))
+        elif kind in ("strong", "em"):
+            out.extend(_scan(found.group(1), (marks or []) + [{"type": kind}]))
         elif kind == "link":
             out.append(_text(found.group(1),
                              (marks or []) + [_link(found.group(2))]))
