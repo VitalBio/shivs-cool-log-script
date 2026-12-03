@@ -228,7 +228,7 @@ class MainWindow(QMainWindow):
     # ── Jira ──────────────────────────────────────────────────────────────────
 
     def attach_to_jira(self, ticket, run_dir, console, result_label, path=None,
-                       temp_root=""):
+                       temp_root="", feed=None):
         """Hand a run to `glj`, which does the uploading and the size arithmetic.
 
         `path` is what glj is given, when that differs from the run itself — the
@@ -237,6 +237,10 @@ class MainWindow(QMainWindow):
         so History credits the real run. `temp_root`, when set, is a folder this
         made only for the upload and must delete afterwards; it is never a path
         holding the only copy of anything.
+
+        `feed` is a StepFeed, when the page that asked has a row of circles to
+        move. The uploader only prints the markers it needs, so a page without
+        one costs nothing.
         """
         if self.jira.running():
             QMessageBox.information(self, APP_TITLE, "An upload is already running.")
@@ -245,7 +249,7 @@ class MainWindow(QMainWindow):
         if not script:
             return
         target = path or run_dir
-        self._jira_pending = (ticket, run_dir, console, result_label, temp_root)
+        self._jira_pending = (ticket, run_dir, console, result_label, temp_root, feed)
         console.append_text(f"\n$ glj {ticket} {target} --yes\n\n")
         self.set_busy(True, f"Attaching to {ticket}…")
 
@@ -254,15 +258,35 @@ class MainWindow(QMainWindow):
             self.jira.finished.disconnect()
         except TypeError:
             pass
-        self.jira.output.connect(console.append_text)
+        sink = console.append_text
+        if feed is not None:
+            # Empty, and stays empty until glj has worked out whether this run
+            # goes up as five attachments or one archive. Inventing circles now
+            # would mean redrawing them a moment later.
+            feed.start(note="Checking the ticket…")
+
+            def sink(text, _feed=feed, _console=console):
+                plain = _feed.feed(text)
+                if plain:
+                    _console.append_text(plain)
+        self.jira.output.connect(sink)
         self.jira.finished.connect(self._jira_finished)
-        self.jira.start([script, ticket, target, "--yes"])
+        # Only ask for the markers when something is going to read them.
+        # Unasked for, they would land in the console as the raw lines they
+        # are, which is worse than the plain output they replace.
+        self.jira.start([script, ticket, target, "--yes"],
+                        env_extra={"GL_PROGRESS": "1"} if feed is not None else None)
 
     def _jira_finished(self, code, _run_dir):
         pending, self._jira_pending = self._jira_pending, None
         if not pending:
             return
-        ticket, run_dir, console, result_label, temp_root = pending
+        ticket, run_dir, console, result_label, temp_root, feed = pending
+        if feed is not None:
+            rest = feed.flush()
+            if rest:
+                console.append_text(rest + "\n")
+            feed.done()
         console.flush()
         if temp_root:
             # The unpacked copy was only ever for the upload.

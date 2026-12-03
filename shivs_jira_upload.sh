@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.3.0      (one number across all three scripts and the app)
+# VERSION: 3.3.1      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -363,12 +363,41 @@ fi
 # One request per file. The API accepts several at once, but it is not stated
 # whether uploadLimit is measured per file or per request -- one file per
 # request is correct under either reading.
+#
+# A front end that wants to draw a progress bar sets GL_PROGRESS=1 and reads
+# these, exactly as it does for a fetch. The names come first because an
+# attach, unlike a fetch, does not know how many circles it needs until the
+# size arithmetic above has decided between one archive and N files.
+#
+#   GL_STEP     <index> <total> <filename>   once per attachment, before any go
+#   GL_PROGRESS <finished> <total> <filename about to go, or - when done>
+#   GL_RESULT   <index> <ok|failed>          how the attachment at <index> ended
+#
+progress() {
+  [[ -n "${GL_PROGRESS:-}" ]] || return 0
+  printf 'GL_PROGRESS %s %s %s\n' "$1" "${#UPLOADS[@]}" "$2"
+}
+
+result() {
+  [[ -n "${GL_PROGRESS:-}" ]] || return 0
+  printf 'GL_RESULT %s %s\n' "$1" "$2"
+}
+
+if [[ -n "${GL_PROGRESS:-}" ]]; then
+  INDEX=0
+  for f in "${UPLOADS[@]}"; do
+    printf 'GL_STEP %s %s %s\n' "$INDEX" "${#UPLOADS[@]}" "$(basename "$f")"
+    INDEX=$((INDEX + 1))
+  done
+fi
 
 DONE=0
 FAILED=()
+INDEX=0
 
 for f in "${UPLOADS[@]}"; do
   name="$(basename "$f")"
+  progress "$INDEX" "$name"
   if ! RESP="$(jira_curl -w '\n%{http_code}' \
         -X POST \
         -H 'X-Atlassian-Token: no-check' \
@@ -376,6 +405,8 @@ for f in "${UPLOADS[@]}"; do
         --form "file=@$f" \
         "https://$JIRA_SITE/$API/issue/$TICKET/attachments")"; then
     FAILED+=("$name (couldn't reach $JIRA_SITE)")
+    result "$INDEX" failed
+    INDEX=$((INDEX + 1))
     continue
   fi
   CODE="${RESP##*$'\n'}"; BODY="${RESP%$'\n'*}"
@@ -387,7 +418,10 @@ for f in "${UPLOADS[@]}"; do
     413) FAILED+=("$name (rejected as too large)") ;;
     *)   FAILED+=("$name (HTTP $CODE)") ;;
   esac
+  result "$INDEX" "$([[ "$CODE" == "200" ]] && echo ok || echo failed)"
+  INDEX=$((INDEX + 1))
 done
+progress "${#UPLOADS[@]}" "-"
 
 echo
 if [[ ${#FAILED[@]} -eq 0 ]]; then

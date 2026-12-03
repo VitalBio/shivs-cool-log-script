@@ -18,11 +18,13 @@ from PyQt5.QtGui import QBrush, QColor, QTextCharFormat
 from app_info import APP_TITLE
 from data import archive, history, scripts
 from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
-                       TwoLineDelegate, hline, host_label, human_size, make_table, mono,
-                       natural, reset_rows, reveal, search_box, small, title)
+                       TwoLineDelegate, attachment_label, driver_label, hline,
+                       host_label, human_size, make_table, mono, natural, reset_rows,
+                       reveal, search_box, small, title)
 from ui.runner import ProcRunner
+from ui.steps import StepFeed
 from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, SUBTLE
-from ui.widgets import Console, PageHeader
+from ui.widgets import Console, PageHeader, StepBar
 
 ALL_HOSTS = "All devices"
 
@@ -33,7 +35,7 @@ class HistoryPage(QWidget):
         self.win = window
         self.setObjectName("page")
         self.runner = ProcRunner(self)
-        self.runner.output.connect(lambda t: self.console.append_text(t))
+        self.runner.output.connect(self._replay_output)
         self.runner.finished.connect(self._replay_finished)
         self._pending = None
         # Opens on today. Most visits here are about a run from the last few
@@ -65,6 +67,14 @@ class HistoryPage(QWidget):
         root.addLayout(body, 1)
 
         root.addWidget(self._detail_card())
+
+        # One row of circles, two things that move it. The verbs differ because
+        # the panel is the only thing saying which of them is happening.
+        self._fetch_feed = StepFeed(self.steps, self.step, verb="Collecting",
+                                    label=driver_label, on_marker=self._show_steps)
+        self._attach_feed = StepFeed(self.steps, self.step, verb="Attaching",
+                                     label=attachment_label,
+                                     on_marker=self._show_steps)
 
     # ── left column ───────────────────────────────────────────────────────────
 
@@ -227,6 +237,20 @@ class HistoryPage(QWidget):
         top.addLayout(buttons, 0)
         card.body.addLayout(top)
 
+        # The same row of circles the Fetch page draws, for the same reason: a
+        # re-download and an upload both work through the drivers one at a
+        # time, and "which one is slow" is the question being asked. Hidden
+        # until something is running, so a panel you are only reading stays a
+        # panel you are only reading.
+        self.steps = StepBar()
+        self.steps.hide()
+        card.body.addSpacing(6)
+        card.body.addWidget(self.steps)
+        self.step = small("", MUTED, 12)
+        self.step.setAlignment(Qt.AlignCenter)
+        self.step.hide()
+        card.body.addWidget(self.step)
+
         self.console = Console("Output from a re-download shows here.")
         self.console.setMaximumHeight(110)
         self.console.hide()
@@ -324,6 +348,8 @@ class HistoryPage(QWidget):
         return next((r for r in self.shown if r.run_dir == run_dir), None)
 
     def _show_detail(self):
+        if not self.runner.running() and not self.win.jira.running():
+            self._hide_steps()
         run = self._selected()
         if run is None:
             self.d_title.setText("Nothing selected")
@@ -406,7 +432,7 @@ class HistoryPage(QWidget):
                 return
             path = os.path.join(temp_root, run.host)
         self.win.attach_to_jira(ticket, run.run_dir, self.console, None, path=path,
-                                temp_root=temp_root)
+                                temp_root=temp_root, feed=self._attach_feed)
 
     # ── re-downloading ────────────────────────────────────────────────────────
 
@@ -438,9 +464,35 @@ class HistoryPage(QWidget):
         self.replay_btn.setEnabled(False)
         self.stop_btn.show()
         self.win.set_busy(True, f"Re-downloading from {run.host}…")
-        self.runner.start(argv, want_run_dir=True, env_extra={"GL_SOURCE": "replay"})
+        # The services this device normally pulls, so the circles are named
+        # from the first frame. The script corrects any of them it disagrees
+        # with as it reaches them.
+        self._fetch_feed.start(
+            [driver_label(s) for s in scripts.services_for(device_type)],
+            "Connecting…")
+        self.runner.start(argv, want_run_dir=True,
+                          env_extra={"GL_SOURCE": "replay", "GL_PROGRESS": "1"})
+
+    def _show_steps(self):
+        self.steps.show()
+        self.step.show()
+
+    def _hide_steps(self):
+        """A finished row of circles belongs to the run it was drawn for."""
+        self.steps.hide()
+        self.step.hide()
+        self.step.setText("")
+
+    def _replay_output(self, text):
+        plain = self._fetch_feed.feed(text)
+        if plain:
+            self.console.append_text(plain)
 
     def _replay_finished(self, code, run_dir):
+        rest = self._fetch_feed.flush()
+        if rest:
+            self.console.append_text(rest + "\n")
+        self._fetch_feed.done()
         self.console.flush()
         pending, self._pending = self._pending, None
         self.stop_btn.hide()

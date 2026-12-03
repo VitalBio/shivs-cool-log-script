@@ -68,6 +68,30 @@ def driver_label(service):
     return {"conductor": "CDTR"}.get(head, head.upper())
 
 
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".zip", ".gz")
+
+
+def attachment_label(filename):
+    """"proto-0028_cc_driver_log_12-03-26T16-34-35.txt" -> "CC".
+
+    The circles on an upload should read like the circles on a fetch, because
+    they are the same five drivers. The uploader deals in filenames and has no
+    idea what a driver is, so the mapping belongs here.
+
+    A run too large for the site's limit goes up as one archive instead of
+    five files. That is one circle and it is not a driver, so it says what is
+    actually in it.
+    """
+    name = os.path.basename(filename or "")
+    for suffix in ARCHIVE_SUFFIXES:
+        if name.endswith(suffix):
+            return "ALL"
+    stem = name.rsplit(".", 1)[0]
+    _, _, rest = stem.partition("_")        # drop the instrument serial
+    service = rest.split("_log_", 1)[0] if "_log_" in rest else (rest or stem)
+    return driver_label(service.replace("_", "-"))
+
+
 def host_label(host):
     """Device names read better upright in the UI; ssh still gets the real one."""
     return (host or "").upper()

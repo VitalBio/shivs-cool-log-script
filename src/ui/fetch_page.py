@@ -16,9 +16,11 @@ from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
 from data import archive, scripts
-from ui.common import (Card, driver_label, hline, host_label, human_size, mono,
+from ui.common import (Card, attachment_label, driver_label, hline, host_label,
+                       human_size, mono,
                        reveal, small)
 from ui.runner import ProcRunner
+from ui.steps import StepFeed
 from ui.theme import MUTED, RED, SUBTLE
 from ui.widgets import Console, PageHeader, StatCard, StepBar, TimeSelector
 
@@ -37,7 +39,6 @@ class FetchPage(QWidget):
         self._disk_cache = None         # (when, answer) for the "Logs on disk" card
         self._last_run_dir = ""         # what the Open folder button opens
         self._last_run = None           # and what Analyze reads
-        self._partial = ""              # output can arrive mid-line
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -58,6 +59,14 @@ class FetchPage(QWidget):
         root.addWidget(self._form_card())
         root.addWidget(self._run_card())
         root.addStretch(1)
+
+        # One row of circles for both halves of a fetch-and-attach. The script
+        # markers are the same three lines either way; only the verb and what
+        # a name means differ.
+        self._fetch_feed = StepFeed(self.steps, self.step, verb="Collecting",
+                                    label=driver_label)
+        self._attach_feed = StepFeed(self.steps, self.step, verb="Attaching",
+                                     label=attachment_label)
 
     # ── the form ──────────────────────────────────────────────────────────────
 
@@ -370,15 +379,15 @@ class FetchPage(QWidget):
         self.console.hide()
         self.details_btn.setText("Show output")
         self.details_btn.hide()
-        self._partial = ""
         self.console.append_text(f"$ {pretty}\n\n")
         self.result.setText("")
         self.open_btn.hide()
         self.analyze_btn.hide()
         self._last_run_dir = ""
         self._last_run = None
-        self.steps.set_steps([driver_label(s) for s in scripts.services_for(device_type)])
-        self.step.setText("Connecting…")
+        self._fetch_feed.start(
+            [driver_label(s) for s in scripts.services_for(device_type)],
+            "Connecting…")
         self._set_busy(True, f"Fetching from {host}…")
         self.runner.start(argv, want_run_dir=True,
                           env_extra={"GL_SOURCE": "ui", "GL_PROGRESS": "1"})
@@ -391,52 +400,14 @@ class FetchPage(QWidget):
 
     def _on_output(self, text):
         """Pull the progress markers out; everything else is the script talking."""
-        self._partial += text
-        lines = self._partial.split("\n")
-        self._partial = lines.pop()
-        plain = []
-        for line in lines:
-            if line.startswith("GL_PROGRESS "):
-                self._progress_line(line)
-            elif line.startswith("GL_RESULT "):
-                self._result_line(line)
-            else:
-                plain.append(line)
+        plain = self._fetch_feed.feed(text)
         if plain:
-            self.console.append_text("\n".join(plain) + "\n")
-
-    def _progress_line(self, line):
-        """GL_PROGRESS <finished> <total> <service about to run, or ->"""
-        parts = line.split(None, 3)
-        if len(parts) < 4:
-            return
-        try:
-            done, total = int(parts[1]), int(parts[2])
-        except ValueError:
-            return
-        service = parts[3]
-        if service == "-":
-            self.step.setText("Finishing up…")
-            return
-        self.steps.set_running(done)
-        self.step.setText(f"Collecting {driver_label(service)} — "
-                          f"{done + 1} of {total}")
-
-    def _result_line(self, line):
-        """GL_RESULT <index> <ok|failed>"""
-        parts = line.split()
-        if len(parts) < 3:
-            return
-        try:
-            index = int(parts[1])
-        except ValueError:
-            return
-        self.steps.set_result(index, parts[2] == "ok")
+            self.console.append_text(plain)
 
     def _on_finished(self, code, run_dir):
-        if self._partial:
-            self.console.append_text(self._partial + "\n")
-            self._partial = ""
+        rest = self._fetch_feed.flush()
+        if rest:
+            self.console.append_text(rest + "\n")
         self.console.flush()
         # Each circle already has its outcome from GL_RESULT; nothing to settle.
         self.step.setText("")
@@ -487,6 +458,10 @@ class FetchPage(QWidget):
         self._stats()
 
         if pending["ticket"]:
-            self.win.attach_to_jira(pending["ticket"], run_dir, self.console, self.result)
+            # The same circles, now one per attachment. The run that just
+            # landed is going straight up, so the row carries on rather than
+            # a second one appearing underneath it.
+            self.win.attach_to_jira(pending["ticket"], run_dir, self.console,
+                                    self.result, feed=self._attach_feed)
         else:
             self.win.set_busy(False, f"Saved to {run_dir}")
