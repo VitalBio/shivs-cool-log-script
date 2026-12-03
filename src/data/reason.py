@@ -378,3 +378,55 @@ def to_markdown(verdict):
             + (f", costing ${verdict.cost:.2f}" if verdict.cost else "")
             + ". It is a reading of the evidence, not a measurement._", ""]
     return "\n".join(out)
+
+
+def for_ticket(verdict, pack, run_name="", app=""):
+    """What goes in the comment: the findings, and where they came from.
+
+    Not the evidence pack. The pack is thousands of words and belongs beside
+    the logs; a ticket wants the compact findings, which is the team's own
+    standing preference and was arrived at by comparison rather than taste.
+
+    The provenance line is not decoration. A comment like this reads exactly
+    like one a person wrote, and somebody will act on it months from now
+    without knowing where it came from -- so it says plainly that a model
+    wrote it, what it read, and what was and was not checked. If a quotation
+    failed the check, that goes in too: posting the finding while keeping its
+    caveat on this machine would be the dishonest half of an honest tool.
+    """
+    if not verdict or not verdict.ok:
+        return ""
+    out = [verdict.text.strip(), ""]
+
+    if verdict.unsupported:
+        # Plain bold, not Jira wiki colour markup: this is converted to ADF,
+        # where {color:...} is not a directive but five literal characters.
+        out += ["**Quotations that did not check out against the logs:**"]
+        for problem in verdict.unsupported[:8]:
+            out.append(f"- `{problem.quote}` — {problem.kind}")
+        out += ["", "Treat the bullets relying on them as unsupported.", ""]
+
+    read = []
+    if pack is not None:
+        if getattr(pack, "host", ""):
+            read.append(f"`{pack.host}`")
+        if getattr(pack, "lines", 0):
+            read.append(f"{pack.lines:,} log lines")
+        versions = pack.versions() if hasattr(pack, "versions") else {}
+        if len(versions) == 1:
+            (version, commit), _ = next(iter(versions.items()))
+            read.append(f"build `{version}-{commit}`")
+    if run_name:
+        read.append(f"run `{run_name}`")
+
+    checked = ("every quoted string was found in those logs"
+               if verdict.quoted and not verdict.unsupported else
+               "quoted strings were checked against those logs"
+               if verdict.quoted else "nothing was quoted")
+
+    out += ["---",
+            "_Written by Claude from " + (", ".join(read) or "the logs")
+            + f", and {checked}. A reading of the evidence, not a measurement "
+            "— the reasoning has not been verified by a person."
+            + (f" Posted from {app}." if app else "") + "_"]
+    return "\n".join(out)

@@ -19,7 +19,7 @@ from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
-from app_info import APP_TITLE
+from app_info import APP_TITLE, APP_VERSION
 from data import analysis_setup, config, reason, source, triage
 from data import ticket as jira
 from ui.common import Card, host_label
@@ -152,6 +152,33 @@ class ReasonJob(QRunnable):
         self.signals.done.emit(self.token, verdict)
 
 
+class _PostSignals(QObject):
+    done = pyqtSignal(int, bool, str)               # token, ok, detail
+
+
+class PostJob(QRunnable):
+    """Put the findings on the ticket.
+
+    The one thing in this app that changes something outside this Mac, so it
+    only ever runs after the person has read the exact text and pressed Post.
+    """
+
+    def __init__(self, token, key, body):
+        super().__init__()
+        self.token = token
+        self.key = key
+        self.body = body
+        self.signals = _PostSignals()
+
+    @pyqtSlot()
+    def run(self):
+        try:
+            ok, detail = jira.post_comment(self.key, self.body)
+        except Exception as exc:
+            ok, detail = False, f"{type(exc).__name__}: {exc}"
+        self.signals.done.emit(self.token, ok, detail)
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -167,6 +194,8 @@ class AnalysisPage(QWidget):
         self.issue_error = ""
         self.verdict = None        # reason.Verdict, once asked for
         self._thinking = False
+        self._posting = False
+        self._post_token = 0       # posting is never disowned, only ignored
         self._reason_job = None
         self._busy = False
         self._token = 0            # which read the page is waiting for
@@ -281,6 +310,9 @@ class AnalysisPage(QWidget):
         self.ask_btn = QPushButton("Ask Claude what it means")
         self.ask_btn.clicked.connect(self._ask)
         row.addWidget(self.ask_btn)
+        self.post_btn = QPushButton("Post to ticket")
+        self.post_btn.clicked.connect(self._post)
+        row.addWidget(self.post_btn)
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.clicked.connect(self._copy)
         row.addWidget(self.copy_btn)
@@ -312,6 +344,20 @@ class AnalysisPage(QWidget):
         self.save_btn.setEnabled(has_pack and has_run)
         self.ask_btn.setEnabled(has_pack and not self._thinking
                                 and bool(analysis_setup.claude_path()))
+        can_post = (self.issue is not None and self.verdict is not None
+                    and self.verdict.ok and not self._posting)
+        self.post_btn.setEnabled(can_post)
+        self.post_btn.setText("Posting…" if self._posting else "Post to ticket")
+        if self.issue is None:
+            self.post_btn.setToolTip("Give a ticket above and read the run "
+                                     "again to enable this.")
+        elif self.verdict is None:
+            self.post_btn.setToolTip("Ask Claude first — what gets posted is "
+                                     "the findings, not the evidence pack.")
+        else:
+            self.post_btn.setToolTip(
+                f"Shows you the exact comment, then posts it to "
+                f"{self.issue.key} once you confirm.")
         self.ask_btn.setText("Thinking…" if self._thinking
                              else "Ask Claude what it means")
         if not analysis_setup.claude_path():
@@ -471,6 +517,88 @@ class AnalysisPage(QWidget):
             self.note.setText(" — ".join(bits) + ".")
         self._set_enabled()
 
+    # -- posting -----------------------------------------------------------
+
+    def _post(self):
+        """Show the exact comment, then post it if the person says so.
+
+        Nothing is sent until they have seen the text itself. A summary of
+        what is about to be posted is not the same as the posting, and this is
+        the only action here that other people will read.
+        """
+        if not (self.issue is not None and self.verdict is not None
+                and self.verdict.ok) or self._posting:
+            return
+        run_name = os.path.basename(self.run.path()) if self.run else ""
+        body = reason.for_ticket(self.verdict, self.pack, run_name,
+                                 f"{APP_TITLE} {APP_VERSION}")
+        if not body.strip():
+            return
+        if not self._confirm_post(body):
+            return
+
+        self._posting = True
+        self._post_token += 1
+        self._set_enabled()
+        self.note.setText(f"Posting to {self.issue.key}…")
+        job = PostJob(self._post_token, self.issue.key, body)
+        job.signals.done.connect(self._posted)
+        QThreadPool.globalInstance().start(job)
+
+    def _confirm_post(self, body):
+        from PyQt5.QtWidgets import (QDialog, QDialogButtonBox, QTextBrowser,
+                                     QVBoxLayout)
+        box = QDialog(self)
+        box.setWindowTitle(f"Post to {self.issue.key}?")
+        box.setMinimumSize(620, 520)
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+
+        warn = QLabel()
+        warn.setWordWrap(True)
+        if self.verdict.unsupported:
+            warn.setText(
+                f"<b>{len(self.verdict.unsupported)} quotation(s) in this "
+                "answer could not be found in the logs.</b> They are listed "
+                "in the comment below, so whoever reads the ticket sees the "
+                "same caveat you do — but consider checking them before this "
+                "goes on the record.")
+            warn.setStyleSheet(f"color: {INK};")
+        else:
+            warn.setText(f"This will be added to <b>{self.issue.key}</b> as a "
+                         "comment from you. Everyone watching the ticket will "
+                         "see it.")
+            warn.setStyleSheet(f"color: {MUTED};")
+        lay.addWidget(warn)
+
+        view = QTextBrowser()
+        view.setMarkdown(body)
+        view.setOpenExternalLinks(True)
+        lay.addWidget(view, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        post = buttons.addButton(f"Post to {self.issue.key}",
+                                 QDialogButtonBox.AcceptRole)
+        post.setDefault(False)
+        buttons.rejected.connect(box.reject)
+        buttons.accepted.connect(box.accept)
+        lay.addWidget(buttons)
+        return box.exec_() == QDialog.Accepted
+
+    def _posted(self, token, ok, detail):
+        if token != self._post_token:
+            return
+        self._posting = False
+        self._set_enabled()
+        if ok:
+            self.note.setText(f"Posted to {self.issue.key}. {detail}")
+            self.win.toast.show_message(f"Posted to {self.issue.key}")
+        else:
+            self.note.setText(f"Not posted: {detail}")
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.warning(self, APP_TITLE, detail)
+
     def _repo(self):
         """The device-sw clone, or "" -- the opt-in is checked here, once.
 
@@ -540,7 +668,7 @@ class AnalysisPage(QWidget):
             return
         # .md, so it is never mistaken for a log: the archive only compresses
         # .txt, and History only lists .txt as files of the run.
-        path = os.path.join(self.run.path(), "evidence.md")
+        path = os.path.join(self.run.path(), "analysis.md")
         try:
             with open(path, "w") as handle:
                 handle.write(self._with_context(self.pack))

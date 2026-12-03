@@ -670,3 +670,111 @@ def whoami():
         return False, detail
     name = (data or {}).get("displayName") or (data or {}).get("accountId") or "?"
     return True, f"authenticated as {name}"
+
+
+# ---------------------------------------------------------------------------
+# Writing back
+#
+# The only thing in this app that changes something outside this Mac. It is
+# never reached without the person pressing a button and then confirming what
+# they are about to post, and the text they confirm is the text that is sent.
+
+
+def recent_comments(key, limit=12):
+    """The last few comments, flattened to text. ([], detail) on failure."""
+    ok, data, detail = _curl(
+        f"issue/{key}/comment?orderBy=-created&maxResults={int(limit)}")
+    if not ok:
+        return [], detail
+    out = []
+    for item in (data or {}).get("comments") or []:
+        out.append({"id": item.get("id") or "",
+                    "author": ((item.get("author") or {}).get("displayName")
+                               or ""),
+                    "created": (item.get("created") or "")[:10],
+                    "text": adf_text(item.get("body"))})
+    return out, ""
+
+
+def already_posted(key, markdown):
+    """Has this exact analysis been posted already? (yes, detail).
+
+    Worth asking before every post. A comment that failed somewhere between
+    the request leaving and the answer arriving has still been created, and
+    retrying is the natural thing to do -- so the second press is the one that
+    has to be careful. Compared on text rather than on an id, because a retry
+    after a lost answer has no id to compare.
+    """
+    wanted = _fingerprint(markdown)
+    if not wanted:
+        return False, ""
+    comments, detail = recent_comments(key)
+    if detail:
+        return False, detail
+    for comment in comments:
+        if _fingerprint(comment["text"]) == wanted:
+            return True, (f"an identical comment is already on {key}"
+                          + (f", posted {comment['created']}"
+                             if comment["created"] else ""))
+    return False, ""
+
+
+def _fingerprint(text):
+    """Letters and digits only, so formatting differences do not hide a match."""
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def post_comment(key, markdown, allow_duplicate=False):
+    """Post a comment. (ok, detail).
+
+    The body goes to curl in a file rather than on the command line, for the
+    same reason the token does: an argv is readable by every process running.
+    stdin is already carrying the credentials, so it cannot carry this too.
+    """
+    from data import adf
+
+    key = (key or "").strip().upper()
+    if not KEY_RE.match(key):
+        return False, f"`{key}` doesn't look like a ticket key."
+    if not (markdown or "").strip():
+        return False, "There is nothing to post."
+    if adf.too_long(markdown):
+        return False, (f"That is {len(markdown):,} characters; Jira takes "
+                       f"about {adf.MAX_COMMENT:,}. Post a shorter summary "
+                       "and attach the full report instead.")
+
+    if not allow_duplicate:
+        duplicate, detail = already_posted(key, markdown)
+        if duplicate:
+            return False, f"Not posted — {detail}."
+
+    body = json.dumps({"body": adf.document(markdown)})
+    handle = None
+    try:
+        import tempfile
+        fd, path = tempfile.mkstemp(prefix="glj-comment-", suffix=".json")
+        handle = path
+        with os.fdopen(fd, "w") as out:
+            out.write(body)
+        os.chmod(path, 0o600)
+        ok, data, detail = _curl(f"issue/{key}/comment",
+                                 args=("-X", "POST",
+                                       "-H", "Content-Type: application/json",
+                                       "--data-binary", f"@{path}"),
+                                 timeout=90)
+    except OSError as exc:
+        return False, f"Could not prepare the comment: {exc}"
+    finally:
+        if handle:
+            try:
+                os.unlink(handle)
+            except OSError:
+                pass
+
+    if not ok:
+        return False, detail
+    comment_id = (data or {}).get("id") or ""
+    site = conf()[0]
+    where = (f"https://{site}/browse/{key}?focusedCommentId={comment_id}"
+             if site and comment_id else f"https://{site}/browse/{key}")
+    return True, where
