@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
 
 from app_info import APP_TITLE
 from data import analysis_setup, config, source, triage
+from data import ticket as jira
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
 from ui.widgets import PageHeader
@@ -34,8 +35,26 @@ from ui.widgets import PageHeader
 # even briefly, even rarely -- is the kind of thing people remember about an
 # app, so it runs on the pool and reports back.
 
+class Result:
+    """Everything one press of Analyse produced.
+
+    Bundled rather than added to the signal as it grows: the pack, the source
+    citations and the ticket arrive together and are read together, and three
+    of the four can be empty without the result being a failure. Only `error`
+    means the run could not be read at all.
+    """
+
+    def __init__(self, pack=None, sources=None, issue=None, issue_error="",
+                 error=""):
+        self.pack = pack
+        self.sources = sources or {}
+        self.issue = issue              # a ticket.Ticket, when one was asked for
+        self.issue_error = issue_error  # why not, when one was asked for
+        self.error = error
+
+
 class _Signals(QObject):
-    done     = pyqtSignal(int, object, object, str)  # token, pack, sources, error
+    done     = pyqtSignal(int, object)              # token, Result
     progress = pyqtSignal(int, int, int, int, str)  # token, lines, i, n, name
 
 
@@ -48,11 +67,12 @@ class TriageJob(QRunnable):
     findings under the second one's name.
     """
 
-    def __init__(self, token, run_path, repo=""):
+    def __init__(self, token, run_path, repo="", issue_key=""):
         super().__init__()
         self.token = token
         self.run_path = run_path
-        self.repo = repo          # device-sw, or "" when it is switched off
+        self.repo = repo              # device-sw, or "" when it is switched off
+        self.issue_key = issue_key    # a ticket to read alongside, or ""
         self.signals = _Signals()
         self._stop = False
 
@@ -68,7 +88,8 @@ class TriageJob(QRunnable):
                     self.signals.progress.emit(self.token, lines, i, n, name),
                 should_stop=lambda: self._stop)
         except Exception as exc:                     # never kill the pool
-            self.signals.done.emit(self.token, None, {}, f"{type(exc).__name__}: {exc}")
+            self.signals.done.emit(
+                self.token, Result(error=f"{type(exc).__name__}: {exc}"))
             return
 
         # Source resolution runs here too: it is a handful of short git reads,
@@ -82,7 +103,19 @@ class TriageJob(QRunnable):
                 sources = source.for_pack(pack, self.repo)
             except Exception:
                 sources = {}
-        self.signals.done.emit(self.token, pack, sources, "")
+        # The ticket is network, so it belongs off the UI thread too. It is
+        # also the part most likely to fail -- a typo, a VPN, a ticket someone
+        # cannot see -- and none of that should cost the run that was already
+        # read. The failure is carried back and shown beside the evidence.
+        issue = None
+        issue_error = ""
+        if self.issue_key and not self._stop:
+            try:
+                issue, issue_error = jira.fetch(self.issue_key)
+            except Exception as exc:
+                issue, issue_error = None, f"{type(exc).__name__}: {exc}"
+
+        self.signals.done.emit(self.token, Result(pack, sources, issue, issue_error))
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +129,8 @@ class AnalysisPage(QWidget):
         self.run = None
         self.pack = None
         self.sources = {}          # where: Location, when device-sw is on
+        self.issue = None          # a ticket.Ticket, when one was asked for
+        self.issue_error = ""
         self._busy = False
         self._token = 0            # which read the page is waiting for
         self._job = None
@@ -241,6 +276,8 @@ class AnalysisPage(QWidget):
         self.run = run
         self.pack = None
         self.sources = {}
+        self.issue = None
+        self.issue_error = ""
         if run is None:
             self.subject.setText("No run chosen yet.")
             self.subject_sub.setText("")
@@ -275,12 +312,15 @@ class AnalysisPage(QWidget):
         self._busy = True
         self.pack = None
         self.sources = {}
+        self.issue = None
+        self.issue_error = ""
         self._token += 1
         self._set_enabled()
         self.note.setText("Reading…")
         self.view.setMarkdown("")
         self.win.set_busy(True, "Reading the run…")
-        self._job = TriageJob(self._token, self.run.path(), repo=self._repo())
+        self._job = TriageJob(self._token, self.run.path(), repo=self._repo(),
+                              issue_key=self.ticket.text().strip())
         self._job.signals.done.connect(self._finished)
         self._job.signals.progress.connect(self._progress)
         QThreadPool.globalInstance().start(self._job)
@@ -291,7 +331,7 @@ class AnalysisPage(QWidget):
         self.note.setText(f"Reading… {lines:,} lines so far "
                           f"({index + 1} of {count}: {name[:48]})")
 
-    def _finished(self, token, pack, sources, error):
+    def _finished(self, token, result):
         if token != self._token:
             # A read the page is no longer waiting for. Letting it through
             # would show one run's findings under another run's name.
@@ -299,25 +339,40 @@ class AnalysisPage(QWidget):
         self._busy = False
         self._job = None
         self.win.set_busy(False, "")
-        if error:
+        if result.error:
             self.note.setText("")
-            self.view.setMarkdown(f"Could not read the run.\n\n```\n{error}\n```")
+            self.view.setMarkdown(
+                f"Could not read the run.\n\n```\n{result.error}\n```")
             self._set_enabled()
             return
+
+        pack = result.pack
         self.pack = pack
-        self.sources = sources or {}
-        self.view.setMarkdown(self._with_context(pack))
-        shrink = ""
+        self.sources = result.sources
+        self.issue = result.issue
+        self.issue_error = result.issue_error
+        report = self._with_context(pack)
+        self.view.setMarkdown(report)
+
+        bits = [f"{pack.lines:,} lines across {len(pack.logs)} logs"]
         on_disk = sum(size for _, _, size, _ in pack.logs)
         if on_disk:
-            shrink = (f" — {_human(on_disk)} of log read down to "
-                      f"{_human(len(pack.to_markdown(sources=self.sources)))}")
+            bits.append(f"{_human(on_disk)} of log read down to "
+                        f"{_human(len(report))}")
         cited = sum(1 for loc in self.sources.values() if loc.found())
         if cited:
-            shrink += f". {cited} line(s) traced to source"
+            bits.append(f"{cited} line(s) traced to source")
         elif self._repo() and self.sources:
-            shrink += ". No source could be traced — see the end of the report"
-        self.note.setText(f"{pack.lines:,} lines across {len(pack.logs)} logs{shrink}.")
+            bits.append("no source traced — see the end of the report")
+        if self.issue is not None:
+            disagreed = sum(1 for note in jira.cross_check(self.issue, pack)
+                            if note.agrees is False)
+            bits.append(f"{self.issue.key} read"
+                        + (f", {disagreed} disagreement(s) with the logs"
+                           if disagreed else ", consistent with the logs"))
+        elif self.issue_error:
+            bits.append("the ticket could not be read")
+        self.note.setText(" — ".join(bits) + ".")
         self._set_enabled()
 
     def _repo(self):
@@ -343,17 +398,33 @@ class AnalysisPage(QWidget):
         """
         md = pack.to_markdown(sources=self.sources)
         symptom = self.symptom.text().strip()
-        ticket = self.ticket.text().strip()
-        if not (symptom or ticket):
-            return md
-        head = ["## Reported", ""]
-        if ticket:
-            head.append(f"- Ticket: **{ticket}**")
+        key = self.ticket.text().strip()
+
+        head = []
         if symptom:
-            head.append(f"- Symptom, as described: *{symptom}*")
-        head += ["", "_Reported, not measured. Everything below this line came "
-                     "out of the logs._", "", "---", ""]
-        return "\n".join(head) + md
+            head += ["## Reported", "",
+                     f"- Symptom, as described: *{symptom}*", ""]
+
+        if self.issue is not None:
+            head += [jira.to_markdown(self.issue, pack, note=False), ""]
+        elif self.issue_error:
+            # Said out loud rather than swallowed. A ticket that silently did
+            # not load would leave the reader believing the evidence below was
+            # checked against it.
+            head += [f"## Ticket {key or '(none)'}", "",
+                     f"**Could not be read: {self.issue_error}** Nothing below "
+                     "has been checked against the ticket.", ""]
+        elif key:
+            head += [f"## Ticket {key}", "",
+                     "Not read — press Analyse again to fetch it.", ""]
+
+        if not head:
+            return md
+        # Said once, where it governs everything above it, rather than once
+        # per section. The divider is the line it refers to.
+        head += ["_Everything above this line is reported. Everything below it "
+                 "was counted from the logs._", ""]
+        return "\n".join(head) + "\n---\n\n" + md
 
     # -- taking it away -----------------------------------------------------
 
