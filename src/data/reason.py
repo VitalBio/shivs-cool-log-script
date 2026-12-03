@@ -145,9 +145,28 @@ QUOTE_RE = re.compile(r"`([^`\n]*)`")
 # real quotation and is checked on its own.
 ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|…)\s*")
 
-# The classification, pulled out of the first line.
+# The classification, which belongs in the opening line and nowhere else.
+#
+# Searched over the first line only, deliberately. Scanning the whole answer
+# found a `(HW)` inside an Unverified bullet -- "can't separate a fault on M2
+# (HW) from motion settings (FW)" -- and reported HW for an answer whose own
+# headline said Not determined. A classification taken from a sentence about
+# what could not be decided is worse than none.
 CLASS_RE = re.compile(r"\((SW|FW|Driver|HW|Network(?:/env)?|Not determined)\)",
                       re.I)
+
+
+def _classification(answer):
+    head = (answer or "").strip().split("\n", 1)[0]
+    found = CLASS_RE.search(head)
+    if found:
+        return found.group(1)
+    # The format asks for the class in brackets and it is usually there. When
+    # it is not, the word is still worth finding in that first line -- but
+    # only there.
+    plain = re.search(r"\b(Not determined|Network/env|Network|Driver|SW|FW|HW)\b",
+                      head)
+    return plain.group(1) if plain else ""
 
 # Things that legitimately appear in an answer without being in the pack:
 # the shape of the answer itself, and the class names.
@@ -345,10 +364,9 @@ def analyse(evidence, timeout=300, model="", should_stop=None):
     if not answer:
         return Verdict(error="Claude answered with nothing.", seconds=elapsed)
 
-    found = CLASS_RE.search(answer)
     unsupported = verify(answer, evidence)
     return Verdict(ok=True, text=answer,
-                   classification=(found.group(1) if found else ""),
+                   classification=_classification(answer),
                    cost=float(info.get("total_cost_usd") or 0.0),
                    seconds=elapsed, unsupported=unsupported,
                    quoted=len(QUOTE_RE.findall(answer)))

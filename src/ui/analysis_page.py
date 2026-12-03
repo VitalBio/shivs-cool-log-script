@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
 from app_info import APP_TITLE, APP_VERSION
 from data import analysis_setup, config, reason, source, triage
 from data import ticket as jira
+from data.triage import _clock
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
 from ui.widgets import PageHeader
@@ -45,11 +46,12 @@ class Result:
     """
 
     def __init__(self, pack=None, sources=None, issue=None, issue_error="",
-                 error=""):
+                 verdict=None, error=""):
         self.pack = pack
         self.sources = sources or {}
         self.issue = issue              # a ticket.Ticket, when one was asked for
         self.issue_error = issue_error  # why not, when one was asked for
+        self.verdict = verdict          # reason.Verdict -- what it all means
         self.error = error
 
 
@@ -115,41 +117,20 @@ class TriageJob(QRunnable):
             except Exception as exc:
                 issue, issue_error = None, f"{type(exc).__name__}: {exc}"
 
-        self.signals.done.emit(self.token, Result(pack, sources, issue, issue_error))
+        # And then the part that is actually the point. Reading a run only
+        # rearranges errors someone could already have read themselves; the
+        # reason to open this page is to be told what they mean, so asking is
+        # not an extra step behind another button. It is the step.
+        verdict = None
+        if not self._stop:
+            self.signals.progress.emit(self.token, -1, 0, 0, "")
+            evidence = pack.to_markdown(sources=sources)
+            if issue is not None:
+                evidence = jira.to_markdown(issue, pack) + "\n---\n\n" + evidence
+            verdict = reason.analyse(evidence, should_stop=lambda: self._stop)
 
-
-class _ReasonSignals(QObject):
-    done = pyqtSignal(int, object)                  # token, reason.Verdict
-
-
-class ReasonJob(QRunnable):
-    """Ask Claude what the evidence means.
-
-    Its own press rather than part of reading a run. Reading is free and takes
-    under a second; this costs real money and about half a minute, and a
-    button that quietly spends is a button people stop trusting. The evidence
-    is passed in whole, already rendered, so what the model saw is exactly
-    what the page is showing.
-    """
-
-    def __init__(self, token, evidence):
-        super().__init__()
-        self.token = token
-        self.evidence = evidence
-        self.signals = _ReasonSignals()
-        self._stop = False
-
-    def cancel(self):
-        self._stop = True
-
-    @pyqtSlot()
-    def run(self):
-        try:
-            verdict = reason.analyse(self.evidence,
-                                     should_stop=lambda: self._stop)
-        except Exception as exc:                     # never kill the pool
-            verdict = reason.Verdict(error=f"{type(exc).__name__}: {exc}")
-        self.signals.done.emit(self.token, verdict)
+        self.signals.done.emit(
+            self.token, Result(pack, sources, issue, issue_error, verdict))
 
 
 class _PostSignals(QObject):
@@ -193,10 +174,9 @@ class AnalysisPage(QWidget):
         self.issue = None          # a ticket.Ticket, when one was asked for
         self.issue_error = ""
         self.verdict = None        # reason.Verdict, once asked for
-        self._thinking = False
         self._posting = False
+        self._show_evidence = False   # the pack is for checking, not reading
         self._post_token = 0       # posting is never disowned, only ignored
-        self._reason_job = None
         self._busy = False
         self._token = 0            # which read the page is waiting for
         self._job = None
@@ -260,7 +240,7 @@ class AnalysisPage(QWidget):
         card.body.addSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.run_btn = QPushButton("Read this run")
+        self.run_btn = QPushButton("Analyse this run")
         self.run_btn.setObjectName("primary")
         self.run_btn.setCursor(Qt.PointingHandCursor)
         self.run_btn.clicked.connect(self._start)
@@ -307,9 +287,12 @@ class AnalysisPage(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.ask_btn = QPushButton("Ask Claude what it means")
-        self.ask_btn.clicked.connect(self._ask)
-        row.addWidget(self.ask_btn)
+        self.evidence_btn = QPushButton("Show the evidence")
+        self.evidence_btn.clicked.connect(self._toggle_evidence)
+        self.evidence_btn.setToolTip(
+            "The counts, the error census and the log lines behind the "
+            "finding — exactly what Claude was given.")
+        row.addWidget(self.evidence_btn)
         self.post_btn = QPushButton("Post to ticket")
         self.post_btn.clicked.connect(self._post)
         row.addWidget(self.post_btn)
@@ -337,13 +320,14 @@ class AnalysisPage(QWidget):
     def _set_enabled(self):
         has_run = self.run is not None and self.run.exists()
         self.run_btn.setEnabled(has_run and not self._busy)
-        self.run_btn.setText("Reading…" if self._busy else "Read this run")
-        self.stop_btn.setVisible(self._busy or self._thinking)
+        self.run_btn.setText("Working…" if self._busy else "Analyse this run")
+        self.stop_btn.setVisible(self._busy)
         has_pack = self.pack is not None
+        self.evidence_btn.setEnabled(has_pack)
+        self.evidence_btn.setText("Hide the evidence" if self._show_evidence
+                                  else "Show the evidence")
         self.copy_btn.setEnabled(has_pack)
         self.save_btn.setEnabled(has_pack and has_run)
-        self.ask_btn.setEnabled(has_pack and not self._thinking
-                                and bool(analysis_setup.claude_path()))
         can_post = (self.issue is not None and self.verdict is not None
                     and self.verdict.ok and not self._posting)
         self.post_btn.setEnabled(can_post)
@@ -358,16 +342,6 @@ class AnalysisPage(QWidget):
             self.post_btn.setToolTip(
                 f"Shows you the exact comment, then posts it to "
                 f"{self.issue.key} once you confirm.")
-        self.ask_btn.setText("Thinking…" if self._thinking
-                             else "Ask Claude what it means")
-        if not analysis_setup.claude_path():
-            self.ask_btn.setToolTip("Claude Code isn't installed on this Mac. "
-                                    "Everything else here works without it.")
-        else:
-            self.ask_btn.setToolTip(
-                "Sends the report above to Claude and asks for a root cause. "
-                "Takes about half a minute and costs a few cents. Every string "
-                "it quotes is checked back against the evidence.")
 
     def set_run(self, run, start=False):
         """Point the page at a run. `start` reads it straight away."""
@@ -428,6 +402,11 @@ class AnalysisPage(QWidget):
     def _progress(self, token, lines, index, count, name):
         if token != self._token:
             return
+        if lines < 0:
+            self.note.setText("Read. Asking Claude what it means — this is "
+                              "the slow part, about half a minute.")
+            self.win.set_busy(True, "Asking Claude…")
+            return
         self.note.setText(f"Reading… {lines:,} lines so far "
                           f"({index + 1} of {count}: {name[:48]})")
 
@@ -451,70 +430,36 @@ class AnalysisPage(QWidget):
         self.sources = result.sources
         self.issue = result.issue
         self.issue_error = result.issue_error
-        report = self._with_context(pack)
-        self.view.setMarkdown(report)
+        self.verdict = result.verdict
+        self.view.setMarkdown(self._with_context(pack))
 
-        bits = [f"{pack.lines:,} lines across {len(pack.logs)} logs"]
-        on_disk = sum(size for _, _, size, _ in pack.logs)
-        if on_disk:
-            bits.append(f"{_human(on_disk)} of log read down to "
-                        f"{_human(len(report))}")
-        cited = sum(1 for loc in self.sources.values() if loc.found())
-        if cited:
-            bits.append(f"{cited} line(s) traced to source")
-        elif self._repo() and self.sources:
-            bits.append("no source traced — see the end of the report")
-        if self.issue is not None:
-            disagreed = sum(1 for note in jira.cross_check(self.issue, pack)
-                            if note.agrees is False)
-            bits.append(f"{self.issue.key} read"
-                        + (f", {disagreed} disagreement(s) with the logs"
-                           if disagreed else ", consistent with the logs"))
-        elif self.issue_error:
-            bits.append("the ticket could not be read")
+        # One line, and it reports the analysis rather than the parse. What
+        # was counted is in the report; what it cost is not, and people should
+        # not have to guess at that.
+        bits = []
+        verdict = self.verdict
+        if verdict is None:
+            bits.append("read, but not analysed")
+        elif not verdict.ok:
+            bits.append(f"Claude could not answer: {verdict.error}")
+        else:
+            bits.append(verdict.classification or "no classification")
+            if verdict.unsupported:
+                bits.append(f"{len(verdict.unsupported)} quotation(s) did not "
+                            "check out against the logs")
+            elif verdict.quoted:
+                bits.append(f"all {verdict.quoted} quotations found in the logs")
+            bits.append(f"{verdict.seconds:.0f}s"
+                        + (f", ${verdict.cost:.2f}" if verdict.cost else ""))
+        bits.append(f"{pack.lines:,} lines read")
         self.note.setText(" — ".join(bits) + ".")
         self._set_enabled()
 
-    # -- asking ------------------------------------------------------------
-
-    def _ask(self):
-        """Send what is on screen to Claude, and show what comes back."""
-        if self.pack is None or self._thinking:
+    def _toggle_evidence(self):
+        if self.pack is None:
             return
-        self._thinking = True
-        self._token += 1
-        self.verdict = None
-        self._set_enabled()
-        self.note.setText("Asking Claude… this usually takes half a minute.")
-        self.win.set_busy(True, "Asking Claude…")
-        # Exactly the text on screen, so what it was asked about and what the
-        # reader is looking at cannot drift apart.
-        self._reason_job = ReasonJob(self._token, self._with_context(self.pack))
-        self._reason_job.signals.done.connect(self._thought)
-        QThreadPool.globalInstance().start(self._reason_job)
-
-    def _thought(self, token, verdict):
-        if token != self._token:
-            return                      # a question the page moved on from
-        self._thinking = False
-        self._reason_job = None
-        self.win.set_busy(False, "")
-        self.verdict = verdict
+        self._show_evidence = not self._show_evidence
         self.view.setMarkdown(self._with_context(self.pack))
-        if not verdict.ok:
-            self.note.setText(f"Claude could not answer: {verdict.error}")
-        else:
-            bits = [f"{verdict.classification or 'no classification'}",
-                    f"{verdict.seconds:.0f}s"]
-            if verdict.cost:
-                bits.append(f"${verdict.cost:.2f}")
-            if verdict.unsupported:
-                bits.append(f"{len(verdict.unsupported)} quotation(s) did not "
-                            "check out — see the box under the answer")
-            elif verdict.quoted:
-                bits.append(f"all {verdict.quoted} quotations found in the "
-                            "evidence")
-            self.note.setText(" — ".join(bits) + ".")
         self._set_enabled()
 
     # -- posting -----------------------------------------------------------
@@ -613,46 +558,93 @@ class AnalysisPage(QWidget):
         ok, _ = analysis_setup.device_sw_state(path)
         return path if ok else ""
 
-    def _with_context(self, pack):
-        """The pack, plus whatever the user typed, kept clearly apart from it.
+    def _with_context(self, pack, evidence=None):
+        """What goes on screen: the finding, then enough context to place it.
 
-        The symptom is someone's recollection and the counts are measurements.
-        Running them together would let one be read with the authority of the
-        other, so the page says which is which.
+        The evidence pack is what Claude read, and it is thousands of words of
+        tables and log strings. Putting it on screen made the one thing worth
+        reading -- what the failure was -- something you had to go looking
+        for, past errors anyone could have read for themselves. So the finding
+        leads, a handful of lines say which run and which build it came from,
+        and the pack is behind a button for when somebody wants to check.
         """
-        md = pack.to_markdown(sources=self.sources)
-        symptom = self.symptom.text().strip()
-        key = self.ticket.text().strip()
+        show = self._show_evidence if evidence is None else evidence
+        out = []
 
-        head = []
         if self.verdict is not None:
-            head += [reason.to_markdown(self.verdict)]
+            out.append(reason.to_markdown(self.verdict))
+        elif self._busy:
+            out.append("Reading…")
+        else:
+            out += ["## Not analysed", "",
+                    "The run was read, but nothing judged it. The evidence is "
+                    "below.", ""]
+
+        out += ["---", "", "### This run", ""] + self._context_lines(pack)
+
+        if show:
+            out += ["", "---", "",
+                    "_Everything below was counted from the logs. This is what "
+                    "Claude was given._", "",
+                    pack.to_markdown(sources=self.sources)]
+        return "\n".join(out)
+
+    def _context_lines(self, pack):
+        """Four or five lines saying what this is, instead of four tables."""
+        lines = []
+        where = [f"`{pack.host}`"] if pack.host else []
+        versions = pack.versions()
+        if len(versions) == 1:
+            (version, commit), _ = next(iter(versions.items()))
+            where.append(f"build `{version}-{commit}`")
+        elif len(versions) > 1:
+            where.append("**components on different builds**")
+        if pack.started:
+            where.append(f"{pack.started:%d %b %H:%M:%S}–{_clock(pack.ended)}"
+                         f" ({pack.duration_seconds():.0f}s)")
+        if where:
+            lines.append("- " + " · ".join(where))
+
+        counted = [f"{pack.lines:,} lines across {len(pack.logs)} logs"]
+        errors = len(pack.distinct_errors())
+        if errors:
+            counted.append(f"{errors} distinct error(s)")
+        cited = sum(1 for loc in self.sources.values() if loc.found())
+        if cited:
+            counted.append(f"{cited} traced to source")
+        if pack.empty:
+            counted.append(f"**{len(pack.empty)} log(s) came back empty**")
+        lines.append("- " + " · ".join(counted))
+
+        symptom = self.symptom.text().strip()
         if symptom:
-            head += ["## Reported", "",
-                     f"- Symptom, as described: *{symptom}*", ""]
+            lines.append(f"- Reported symptom: *{symptom}*")
 
+        key = self.ticket.text().strip()
         if self.issue is not None:
-            head += [jira.to_markdown(self.issue, pack, note=False), ""]
+            notes = jira.cross_check(self.issue, pack)
+            clashes = [n for n in notes if n.agrees is False]
+            if clashes:
+                lines.append(f"- **{self.issue.key} does not match these "
+                             "logs:**")
+                lines += [f"    - {n.text}" for n in clashes]
+            else:
+                # Named precisely. "Consistent with these logs" would claim
+                # more than was checked: this compares the build and the
+                # instrument, and says nothing about whether the symptom the
+                # ticket describes is the failure in these logs.
+                agreed = [n.topic for n in notes if n.agrees]
+                lines.append(f"- {self.issue.key} — {self.issue.summary[:70]}"
+                             + (f" · {' and '.join(agreed)} match"
+                                if agreed else " · nothing to check it against"))
+            if not self.issue.reproducible:
+                lines.append("- The ticket does not say whether this "
+                             "reproduces. Worth filling in.")
         elif self.issue_error:
-            # Said out loud rather than swallowed. A ticket that silently did
-            # not load would leave the reader believing the evidence below was
-            # checked against it.
-            head += [f"## Ticket {key or '(none)'}", "",
-                     f"**Could not be read: {self.issue_error}** Nothing below "
-                     "has been checked against the ticket.", ""]
-        elif key:
-            head += [f"## Ticket {key}", "",
-                     "Not read — press Analyse again to fetch it.", ""]
-
-        if not head:
-            return md
-        # Said once, where it governs everything above it, rather than once
-        # per section. The divider is the line it refers to.
-        above = ("A reading of the evidence, and what was reported"
-                 if self.verdict is not None else "Reported")
-        head += [f"_Above this line: {above.lower()}. Below it: what was "
-                 "counted from the logs._", ""]
-        return "\n".join(head) + "\n---\n\n" + md
+            lines.append(f"- **Ticket {key or '(none)'} could not be read:** "
+                         f"{self.issue_error} Nothing here was checked against "
+                         "it.")
+        return lines
 
     # -- taking it away -----------------------------------------------------
 
@@ -660,7 +652,8 @@ class AnalysisPage(QWidget):
         if not self.pack:
             return
         from PyQt5.QtWidgets import QApplication
-        QApplication.clipboard().setText(self._with_context(self.pack))
+        QApplication.clipboard().setText(
+            self._with_context(self.pack, evidence=True))
         self.win.toast.show_message("Copied.")
 
     def _save(self):
@@ -671,7 +664,7 @@ class AnalysisPage(QWidget):
         path = os.path.join(self.run.path(), "analysis.md")
         try:
             with open(path, "w") as handle:
-                handle.write(self._with_context(self.pack))
+                handle.write(self._with_context(self.pack, evidence=True))
         except OSError as exc:
             from PyQt5.QtWidgets import QMessageBox
             QMessageBox.warning(self, APP_TITLE, f"Couldn't write it: {exc}")
@@ -684,17 +677,10 @@ class AnalysisPage(QWidget):
         if self.run is not None:
             self._set_enabled()
 
-    def _stop_thinking(self):
-        if self._reason_job is not None:
-            self._reason_job.cancel()
-        self._thinking = False
-        self._reason_job = None
-
     def stop(self):
         """Give up on whatever is running. Closing the window calls this too."""
         if self._job is not None:
             self._job.cancel()
-        self._stop_thinking()
         self._token += 1                    # disown whatever it reports
         self._busy = False
         self._job = None

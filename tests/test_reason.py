@@ -179,6 +179,25 @@ class TheCall(unittest.TestCase):
         self.assertEqual(reason.analyse(EVIDENCE).classification,
                          "Not determined")
 
+    def test_a_class_named_further_down_is_not_the_classification(self):
+        """The bug: scanning the whole answer found `(HW)` inside an
+        Unverified bullet -- "can't separate a fault on M2 (HW) from motion
+        settings (FW)" -- and reported HW for an answer whose own headline
+        said Not determined. A class taken from a sentence about what could
+        not be decided is worse than none."""
+        import json as _json
+        self.reply(_json.dumps({"result":
+            "**Root cause: Not determined. It leans hardware.**\n\n"
+            "- Cannot separate a fault on M2 (HW) from settings (FW)."}))
+        self.assertEqual(reason.analyse(EVIDENCE).classification,
+                         "Not determined")
+
+    def test_no_class_anywhere_in_the_headline_means_none(self):
+        import json as _json
+        self.reply(_json.dumps({"result":
+            "**Root cause: something odd.**\n\n- (FW) mentioned later."}))
+        self.assertEqual(reason.analyse(EVIDENCE).classification, "")
+
     def test_an_error_from_the_cli_is_reported_not_raised(self):
         self.reply('{"is_error": true, "result": "OAuth session expired"}')
         verdict = reason.analyse(EVIDENCE)
