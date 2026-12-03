@@ -28,6 +28,10 @@ DEFAULTS = {
     "auto_update": True,     # check, download, then ask. Never installs on its own.
     "archive_cap_gb": 5,     # compress archived runs once OLD_LOGS passes this
     "auto_compact": True,
+    # Analysis. Off until someone says they have the repo: a wrong path is
+    # worse than no path, because it looks like it is citing something.
+    "device_sw_enabled": False,
+    "device_sw_path": "",
 }
 
 

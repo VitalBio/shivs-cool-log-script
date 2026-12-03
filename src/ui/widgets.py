@@ -36,7 +36,8 @@ def asset(name):
 # ── sidebar ───────────────────────────────────────────────────────────────────
 
 NAV = [("fetch", "▼", "Fetch"), ("history", "≡", "History"),
-       ("live", "◉", "Live"), ("commands", "⌘", "Commands")]
+       ("analysis", "◈", "Analysis"), ("live", "◉", "Live"),
+       ("commands", "⌘", "Commands")]
 
 
 class Sidebar(QFrame):

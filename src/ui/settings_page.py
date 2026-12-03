@@ -10,14 +10,15 @@ at the command rather than offering to collect it.
 import os
 
 from PyQt5.QtWidgets import (
-    QApplication, QCheckBox, QGridLayout, QHBoxLayout, QMessageBox, QPushButton,
-    QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+    QApplication, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout,
+    QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE, APP_VERSION, INSTALL_CMD, REPO
-from data import archive, commands, config, history, scripts
+from data import analysis_setup, archive, commands, config, history, scripts
 from ui.common import Card, hline, human_size, mono, reveal, small
-from ui.theme import MUTED, RED, SUBTLE
+from ui.theme import ACCENT, MUTED, RED, SUBTLE
 from ui.widgets import PageHeader
 
 SETUP_HINT = "glj --setup"
@@ -47,6 +48,7 @@ class SettingsPage(QWidget):
         root.setContentsMargins(0, 0, 8, 22)
         root.setSpacing(16)
         root.addWidget(self._scripts_card())
+        root.addWidget(self._analysis_card())
         root.addWidget(self._files_card())
         root.addWidget(self._archive_card())
         root.addWidget(self._about_card())
@@ -75,6 +77,135 @@ class SettingsPage(QWidget):
         row.addWidget(copy_setup)
         card.body.addLayout(row)
         return card
+
+    def _analysis_card(self):
+        card = Card("Analysis",
+                    "Reading a run needs nothing but the logs. Each of these "
+                    "widens what can be said about one.")
+        self.analysis_note = small("", MUTED, 12)
+        self.analysis_note.setWordWrap(True)
+        card.body.addWidget(self.analysis_note)
+        card.body.addWidget(hline())
+
+        self.analysis_grid = QGridLayout()
+        self.analysis_grid.setHorizontalSpacing(12)
+        self.analysis_grid.setVerticalSpacing(10)
+        card.body.addLayout(self.analysis_grid)
+        card.body.addWidget(hline())
+
+        # -- device-sw ------------------------------------------------------
+        self.device_sw = QCheckBox("I have device-sw cloned on this Mac")
+        self.device_sw.toggled.connect(self._device_sw_toggled)
+        card.body.addWidget(self.device_sw)
+        hint = small("With it, a finding cites the file and line that raised the "
+                     "error, read at the exact commit the logs name. The clone is "
+                     "only ever read — never checked out, never written to, so "
+                     "whatever branch you are on stays put.", SUBTLE, 11)
+        hint.setWordWrap(True)
+        card.body.addWidget(hint)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.device_sw_path = QLineEdit()
+        self.device_sw_path.setPlaceholderText(
+            os.path.expanduser(analysis_setup.DEVICE_SW_DEFAULT))
+        self.device_sw_path.editingFinished.connect(self._device_sw_path_set)
+        row.addWidget(self.device_sw_path, 1)
+        browse = QPushButton("Choose…")
+        browse.clicked.connect(self._browse_device_sw)
+        row.addWidget(browse)
+        card.body.addLayout(row)
+
+        card.body.addWidget(hline())
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.probe_note = small("", MUTED, 12)
+        self.probe_note.setWordWrap(True)
+        row.addWidget(self.probe_note, 1)
+        self.probe_btn = QPushButton("Ask it something")
+        self.probe_btn.clicked.connect(self._probe)
+        row.addWidget(self.probe_btn)
+        recheck = QPushButton("Check again")
+        recheck.clicked.connect(self._recheck)
+        row.addWidget(recheck)
+        card.body.addLayout(row)
+        return card
+
+    # -- analysis settings --------------------------------------------------
+
+    def _device_sw_toggled(self, on):
+        self.win.cfg["device_sw_enabled"] = bool(on)
+        config.save(self.win.cfg)
+        self.device_sw_path.setEnabled(bool(on))
+        analysis_setup.forget()
+        self.refresh()
+
+    def _device_sw_path_set(self):
+        text = self.device_sw_path.text().strip()
+        if text == (self.win.cfg.get("device_sw_path") or ""):
+            return
+        self.win.cfg["device_sw_path"] = text
+        config.save(self.win.cfg)
+        analysis_setup.forget()
+        self.refresh()
+
+    def _browse_device_sw(self):
+        start = analysis_setup.device_sw_path(self.win.cfg)
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Where is device-sw?", start if os.path.isdir(start)
+            else os.path.expanduser("~"))
+        if not chosen:
+            return
+        self.device_sw_path.setText(chosen)
+        self.win.cfg["device_sw_path"] = chosen
+        if not self.device_sw.isChecked():
+            self.device_sw.setChecked(True)     # saves and refreshes
+        else:
+            config.save(self.win.cfg)
+            analysis_setup.forget()
+            self.refresh()
+
+    def _recheck(self):
+        analysis_setup.forget()
+        self.probe_note.setText("")
+        self.refresh()
+
+    def _probe(self):
+        """Prove a real call works, rather than trusting stored credentials."""
+        self.probe_btn.setEnabled(False)
+        self.probe_note.setText("Asking…")
+        QApplication.processEvents()
+        try:
+            ok, detail = analysis_setup.claude_probe()
+        finally:
+            self.probe_btn.setEnabled(True)
+        self.probe_note.setText(
+            ("Works — " if ok else "Didn't work — ") + detail)
+        self.probe_note.setStyleSheet(
+            f"color:{ACCENT if ok else RED}; font-size:12px;")
+
+    def _check_rows(self):
+        while self.analysis_grid.count():
+            item = self.analysis_grid.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        for row, check in enumerate(analysis_setup.checks(self.win.cfg)):
+            mark = QLabel("●")
+            mark.setStyleSheet(f"color:{ACCENT if check.ok else RED}; font-size:13px;")
+            self.analysis_grid.addWidget(mark, row, 0, Qt.AlignTop)
+            self.analysis_grid.addWidget(small(check.title, SUBTLE, 12), row, 1, Qt.AlignTop)
+            text = check.detail + (f"  {check.hint}" if check.hint else "")
+            body = small(text, MUTED, 12)
+            body.setWordWrap(True)
+            self.analysis_grid.addWidget(body, row, 2)
+            self.analysis_grid.setColumnStretch(2, 1)
+            if check.command:
+                btn = QPushButton("Copy command")
+                btn.setObjectName("link")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(lambda _, c=check.command: self._copy(c))
+                self.analysis_grid.addWidget(btn, row, 3, Qt.AlignTop)
 
     def _files_card(self):
         card = Card("Files on this Mac", "Everything the app remembers is in your home folder.")
@@ -183,6 +314,15 @@ class SettingsPage(QWidget):
                                     f"writes them to a file only you can read.")
         else:
             self.jira_state.setText("The Jira uploader isn't installed, so the ticket boxes stay hidden.")
+
+        self._check_rows()
+        self.analysis_note.setText(analysis_setup.summary(self.win.cfg))
+        self.device_sw.blockSignals(True)
+        self.device_sw.setChecked(analysis_setup.device_sw_enabled(self.win.cfg))
+        self.device_sw.blockSignals(False)
+        self.device_sw_path.setEnabled(self.device_sw.isChecked())
+        if not self.device_sw_path.hasFocus():
+            self.device_sw_path.setText(self.win.cfg.get("device_sw_path") or "")
 
         self._rows(self.files_grid, [
             ("History", history.HISTORY_FILE),

@@ -17,6 +17,7 @@ from ui import updates as ota
 from ui.commands_page import CommandsPage
 from ui.common import Task, human_size
 from ui.fetch_page import FetchPage
+from ui.analysis_page import AnalysisPage
 from ui.history_page import HistoryPage
 from ui.live_page import LivePage
 from ui.runner import ProcRunner
@@ -50,7 +51,7 @@ class Toast(QLabel):
 
 
 class MainWindow(QMainWindow):
-    PAGES = ["fetch", "history", "live", "commands", "settings"]
+    PAGES = ["fetch", "history", "analysis", "live", "commands", "settings"]
 
     def __init__(self):
         super().__init__()
@@ -133,8 +134,8 @@ class MainWindow(QMainWindow):
         row.addWidget(self.content, 1)
 
         self.pages = {"fetch": FetchPage(self), "history": HistoryPage(self),
-                      "live": LivePage(self), "commands": CommandsPage(self),
-                      "settings": SettingsPage(self)}
+                      "analysis": AnalysisPage(self), "live": LivePage(self),
+                      "commands": CommandsPage(self), "settings": SettingsPage(self)}
         for key in self.PAGES:
             self.stack.addWidget(self.pages[key])
         self.toast = Toast(self.content)
@@ -215,6 +216,15 @@ class MainWindow(QMainWindow):
             if note:
                 self.toast.show_message(note)
 
+    # ── analysis ──────────────────────────────────────────────────────────────
+
+    def analyze_run(self, run, start=True):
+        """Open the Analysis page on a run. Called from History and from the
+        button beside Open folder after a fetch."""
+        page = self.pages["analysis"]
+        self.show_page("analysis")
+        page.set_run(run, start=start)
+
     # ── Jira ──────────────────────────────────────────────────────────────────
 
     def attach_to_jira(self, ticket, run_dir, console, result_label, path=None,
@@ -259,7 +269,11 @@ class MainWindow(QMainWindow):
             import shutil
             shutil.rmtree(temp_root, ignore_errors=True)
         if code == 0:
-            history.set_ticket(run_dir, ticket)
+            # The uploader records the attach itself, with the key normalised
+            # and only for folders that are really runs. Writing it here as
+            # well put the same attach on file twice in two spellings, which
+            # History then joined with a comma. The scripts are the engine;
+            # this is one of the places that stopped being true.
             self.reload_history()
             msg = f"Attached to {ticket}."
             if result_label is not None:

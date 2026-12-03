@@ -214,6 +214,9 @@ class HistoryPage(QWidget):
         self.open_btn = QPushButton("Show in Finder")
         self.open_btn.clicked.connect(self._reveal)
         buttons.addWidget(self.open_btn)
+        self.analyze_btn = QPushButton("Analyze…")
+        self.analyze_btn.clicked.connect(self._analyze)
+        buttons.addWidget(self.analyze_btn)
         self.jira_btn = QPushButton("Attach to Jira…")
         self.jira_btn.clicked.connect(self._attach)
         buttons.addWidget(self.jira_btn)
@@ -234,6 +237,7 @@ class HistoryPage(QWidget):
     def _set_detail_enabled(self, on, can_replay=True):
         self.replay_btn.setEnabled(on and can_replay)
         self.open_btn.setEnabled(on)
+        self.analyze_btn.setEnabled(on)
         self.jira_btn.setEnabled(on and scripts.jira_ready())
 
     # ── filling it in ─────────────────────────────────────────────────────────
@@ -360,7 +364,13 @@ class HistoryPage(QWidget):
         self.d_note.setText("  ".join(notes))
         self._set_detail_enabled(True, can_replay=bool(run.host))
         self.open_btn.setEnabled(run.exists())
+        self.analyze_btn.setEnabled(run.exists())
         self.jira_btn.setEnabled(run.exists() and scripts.jira_ready())
+
+    def _analyze(self):
+        run = self._selected()
+        if run and run.exists():
+            self.win.analyze_run(run)
 
     def _reveal(self):
         run = self._selected()
