@@ -244,7 +244,16 @@ class Rendering(unittest.TestCase):
                                  quoted=1, cost=0.17, seconds=25.0)
         md = reason.to_markdown(verdict)
         self.assertIn("does not say the reasoning is right", md)
-        self.assertIn("$0.17", md)
+        self.assertIn("Written by Claude. It is a reading of the evidence", md)
+
+    def test_the_report_carries_no_stopwatch_or_price(self):
+        """Both are in the status line under the report. A caveat about how
+        much to trust this reads worse with a timing in the middle of it."""
+        md = reason.to_markdown(reason.Verdict(
+            ok=True, text="- Saw `write after close`.", quoted=1,
+            cost=0.17, seconds=25.0))
+        self.assertNotIn("$0.17", md)
+        self.assertNotIn("25s", md)
 
 
 if __name__ == "__main__":

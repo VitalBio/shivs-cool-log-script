@@ -398,9 +398,11 @@ def to_markdown(verdict):
         out += [f"_Every one of the {verdict.quoted} quoted strings above was "
                 "found in the evidence. That says they were not invented; it "
                 "does not say the reasoning is right._", ""]
-    out += [f"_Written by Claude in {verdict.seconds:.0f}s"
-            + (f", costing ${verdict.cost:.2f}" if verdict.cost else "")
-            + ". It is a reading of the evidence, not a measurement._", ""]
+    # No timing, no price. What it cost is in the status line under the
+    # report, where it belongs; a caveat about how much to trust this reads
+    # worse with a stopwatch in the middle of it.
+    out += ["_Written by Claude. It is a reading of the evidence, not a "
+            "measurement._", ""]
     return "\n".join(out)
 
 
