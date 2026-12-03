@@ -32,6 +32,13 @@ def main():
         from ui import updates
         sys.exit(updates.self_check())
 
+    # The same idea for what Analysis needs. Worth having as a flag rather than
+    # a page: PATH is what differs between running from source and running the
+    # built .app, and it is exactly what finding `claude` depends on.
+    if "--check-analysis" in sys.argv:
+        from data import analysis_setup
+        sys.exit(analysis_setup.self_check())
+
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
