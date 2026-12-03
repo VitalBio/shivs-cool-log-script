@@ -1,0 +1,367 @@
+"""
+The Analysis page.
+
+Today this shows the evidence pack: what a run says about itself, pulled out of
+twelve megabytes of journald text in under a second. It does not say what went
+wrong. That judgement comes later, from a model reading this same pack, and
+until it exists the page is careful not to imply it already has an answer --
+a tool that looks like it concluded something when it only counted things is
+worse than one that plainly counted things.
+
+The run comes from wherever the user was: History's Analyse button, or the one
+next to Open folder after a fetch. Both land here with the run already chosen.
+"""
+
+import os
+
+from PyQt5.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
+
+from app_info import APP_TITLE
+from data import triage
+from ui.common import Card, host_label
+from ui.theme import BORDER, INK, MUTED, SUBTLE
+from ui.widgets import PageHeader
+
+
+# ---------------------------------------------------------------------------
+# Off the UI thread
+#
+# A run is usually read in well under a second, but a compressed one that has
+# to be decompressed first can take several. Freezing the window for that --
+# even briefly, even rarely -- is the kind of thing people remember about an
+# app, so it runs on the pool and reports back.
+
+class _Signals(QObject):
+    done     = pyqtSignal(int, object, str)         # token, pack, error text
+    progress = pyqtSignal(int, int, int, int, str)  # token, lines, i, n, name
+
+
+class TriageJob(QRunnable):
+    """One run, read on the pool.
+
+    Carries a token so a result that arrives late can be told apart from the
+    one the page is waiting for. The largest run here is 2.5 GB and takes half
+    a minute -- long enough to start a second one and be shown the first one's
+    findings under the second one's name.
+    """
+
+    def __init__(self, token, run_path):
+        super().__init__()
+        self.token = token
+        self.run_path = run_path
+        self.signals = _Signals()
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    @pyqtSlot()
+    def run(self):
+        try:
+            pack = triage.triage(
+                self.run_path,
+                on_progress=lambda lines, i, n, name:
+                    self.signals.progress.emit(self.token, lines, i, n, name),
+                should_stop=lambda: self._stop)
+        except Exception as exc:                     # never kill the pool
+            self.signals.done.emit(self.token, None, f"{type(exc).__name__}: {exc}")
+            return
+        self.signals.done.emit(self.token, pack, "")
+
+
+# ---------------------------------------------------------------------------
+
+
+class AnalysisPage(QWidget):
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.run = None
+        self.pack = None
+        self._busy = False
+        self._token = 0            # which read the page is waiting for
+        self._job = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 24)
+        root.setSpacing(16)
+
+        self.header = PageHeader("Analysis")
+        self.header.sub.setText("Pick a run in History, or fetch one, and read what it says.")
+        root.addWidget(self.header)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        inner = QWidget()
+        self.col = QVBoxLayout(inner)
+        self.col.setContentsMargins(0, 0, 0, 0)
+        self.col.setSpacing(14)
+        scroll.setWidget(inner)
+        root.addWidget(scroll, 1)
+
+        self.col.addWidget(self._subject_card())
+        self.col.addWidget(self._result_card(), 1)
+        self._show_empty()
+
+    # -- the run, and what the user can add to it ---------------------------
+
+    def _subject_card(self):
+        card = Card("Run", "What is being read, and anything you can add that "
+                           "the logs cannot say for themselves.")
+        self.subject = QLabel("No run chosen yet.")
+        self.subject.setStyleSheet(f"color:{INK}; font-size:13px; font-weight:600;")
+        self.subject.setWordWrap(True)
+        card.body.addWidget(self.subject)
+
+        self.subject_sub = QLabel("")
+        self.subject_sub.setStyleSheet(f"color:{SUBTLE}; font-size:12px;")
+        self.subject_sub.setWordWrap(True)
+        card.body.addWidget(self.subject_sub)
+
+        card.body.addSpacing(4)
+        form = QVBoxLayout()
+        form.setSpacing(6)
+
+        # Optional, both of them. The logs are the only thing this needs; the
+        # symptom and the ticket widen what can be said, they do not gate it.
+        form.addWidget(self._label("What went wrong, in your words (optional)"))
+        self.symptom = QLineEdit()
+        self.symptom.setPlaceholderText(
+            "e.g. gantry missed the subsystem opening and the run aborted")
+        form.addWidget(self.symptom)
+
+        form.addSpacing(6)
+        form.addWidget(self._label("Ticket (optional)"))
+        self.ticket = QLineEdit()
+        self.ticket.setPlaceholderText("V1P-6049, or a pasted link")
+        form.addWidget(self.ticket)
+        card.body.addLayout(form)
+
+        card.body.addSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.run_btn = QPushButton("Read this run")
+        self.run_btn.setObjectName("primary")
+        self.run_btn.setCursor(Qt.PointingHandCursor)
+        self.run_btn.clicked.connect(self._start)
+        row.addWidget(self.run_btn)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.clicked.connect(self.stop)
+        self.stop_btn.hide()
+        row.addWidget(self.stop_btn)
+        self.pick_btn = QPushButton("Choose in History")
+        self.pick_btn.clicked.connect(lambda: self.win.show_page("history"))
+        row.addWidget(self.pick_btn)
+        row.addStretch(1)
+        card.body.addLayout(row)
+        return card
+
+    def _label(self, text):
+        label = QLabel(text)
+        label.setStyleSheet(f"color:{MUTED}; font-size:11px; font-weight:600;")
+        return label
+
+    # -- what came back -----------------------------------------------------
+
+    def _result_card(self):
+        card = Card("What the logs say", "Counts, timings and the exact strings "
+                                         "-- no interpretation.")
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{SUBTLE}; font-size:12px;")
+        card.body.addWidget(self.note)
+
+        self.view = QTextBrowser()
+        self.view.setOpenExternalLinks(False)
+        self.view.setMinimumHeight(360)
+        self.view.setStyleSheet(
+            f"QTextBrowser {{ border:1px solid {BORDER}; border-radius:8px; "
+            f"padding:12px; background:#FFFFFF; color:{INK}; }}")
+        # QFont takes one family, not a CSS list -- given a list it matches
+        # nothing and Qt spends time resolving aliases before falling back.
+        font = QFont("Menlo")
+        font.setStyleHint(QFont.Monospace)
+        font.setPointSize(11)
+        self.view.setFont(font)
+        card.body.addWidget(self.view, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.copy_btn = QPushButton("Copy")
+        self.copy_btn.clicked.connect(self._copy)
+        row.addWidget(self.copy_btn)
+        self.save_btn = QPushButton("Save next to the logs")
+        self.save_btn.clicked.connect(self._save)
+        row.addWidget(self.save_btn)
+        row.addStretch(1)
+        card.body.addLayout(row)
+        self.result_card = card
+        return card
+
+    # -- state --------------------------------------------------------------
+
+    def _show_empty(self):
+        self.view.setMarkdown(
+            "Nothing read yet.\n\n"
+            "Choose a run in History and press **Analyse**, or fetch one and "
+            "press **Analyse** beside Open folder.")
+        self.note.setText("")
+        self._set_enabled()
+
+    def _set_enabled(self):
+        has_run = self.run is not None and self.run.exists()
+        self.run_btn.setEnabled(has_run and not self._busy)
+        self.run_btn.setText("Reading…" if self._busy else "Read this run")
+        self.stop_btn.setVisible(self._busy)
+        has_pack = self.pack is not None
+        self.copy_btn.setEnabled(has_pack)
+        self.save_btn.setEnabled(has_pack and has_run)
+
+    def set_run(self, run, start=False):
+        """Point the page at a run. `start` reads it straight away."""
+        self.run = run
+        self.pack = None
+        if run is None:
+            self.subject.setText("No run chosen yet.")
+            self.subject_sub.setText("")
+            self._show_empty()
+            return
+        self.subject.setText(f"{host_label(run.host or '?')}  ·  "
+                             f"{os.path.basename(run.run_dir)}")
+        bits = []
+        if run.ticket:
+            bits.append(f"on {run.ticket}")
+            if not self.ticket.text().strip():
+                self.ticket.setText(run.ticket)
+        if run.exists():
+            bits.append(f"{len(run.files())} logs")
+            if run.compressed():
+                bits.append("compressed — it will be read as it is, "
+                            "nothing is unpacked")
+        else:
+            bits.append("the folder is gone from this Mac")
+        self.subject_sub.setText("  ·  ".join(bits))
+        self._show_empty()
+        if start and run.exists():
+            self._start()
+
+    # -- reading it ---------------------------------------------------------
+
+    def _start(self):
+        if self.run is None or not self.run.exists():
+            return
+        if self._busy:                      # pressing it again means "that one instead"
+            self.stop()
+        self._busy = True
+        self.pack = None
+        self._token += 1
+        self._set_enabled()
+        self.note.setText("Reading…")
+        self.view.setMarkdown("")
+        self.win.set_busy(True, "Reading the run…")
+        self._job = TriageJob(self._token, self.run.path())
+        self._job.signals.done.connect(self._finished)
+        self._job.signals.progress.connect(self._progress)
+        QThreadPool.globalInstance().start(self._job)
+
+    def _progress(self, token, lines, index, count, name):
+        if token != self._token:
+            return
+        self.note.setText(f"Reading… {lines:,} lines so far "
+                          f"({index + 1} of {count}: {name[:48]})")
+
+    def _finished(self, token, pack, error):
+        if token != self._token:
+            # A read the page is no longer waiting for. Letting it through
+            # would show one run's findings under another run's name.
+            return
+        self._busy = False
+        self._job = None
+        self.win.set_busy(False, "")
+        if error:
+            self.note.setText("")
+            self.view.setMarkdown(f"Could not read the run.\n\n```\n{error}\n```")
+            self._set_enabled()
+            return
+        self.pack = pack
+        self.view.setMarkdown(self._with_context(pack))
+        shrink = ""
+        on_disk = sum(size for _, _, size, _ in pack.logs)
+        if on_disk:
+            shrink = f" — {_human(on_disk)} of log read down to {_human(len(pack.to_markdown()))}"
+        self.note.setText(f"{pack.lines:,} lines across {len(pack.logs)} logs{shrink}.")
+        self._set_enabled()
+
+    def _with_context(self, pack):
+        """The pack, plus whatever the user typed, kept clearly apart from it.
+
+        The symptom is someone's recollection and the counts are measurements.
+        Running them together would let one be read with the authority of the
+        other, so the page says which is which.
+        """
+        md = pack.to_markdown()
+        symptom = self.symptom.text().strip()
+        ticket = self.ticket.text().strip()
+        if not (symptom or ticket):
+            return md
+        head = ["## Reported", ""]
+        if ticket:
+            head.append(f"- Ticket: **{ticket}**")
+        if symptom:
+            head.append(f"- Symptom, as described: *{symptom}*")
+        head += ["", "_Reported, not measured. Everything below this line came "
+                     "out of the logs._", "", "---", ""]
+        return "\n".join(head) + md
+
+    # -- taking it away -----------------------------------------------------
+
+    def _copy(self):
+        if not self.pack:
+            return
+        from PyQt5.QtWidgets import QApplication
+        QApplication.clipboard().setText(self._with_context(self.pack))
+        self.win.toast.show_message("Copied.")
+
+    def _save(self):
+        if not (self.pack and self.run and self.run.exists()):
+            return
+        # .md, so it is never mistaken for a log: the archive only compresses
+        # .txt, and History only lists .txt as files of the run.
+        path = os.path.join(self.run.path(), "evidence.md")
+        try:
+            with open(path, "w") as handle:
+                handle.write(self._with_context(self.pack))
+        except OSError as exc:
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.warning(self, APP_TITLE, f"Couldn't write it: {exc}")
+            return
+        self.win.toast.show_message(f"Saved to {os.path.basename(path)}")
+
+    # -- the page protocol --------------------------------------------------
+
+    def refresh(self):
+        if self.run is not None:
+            self._set_enabled()
+
+    def stop(self):
+        """Give up on the current read. Closing the window calls this too."""
+        if self._job is not None:
+            self._job.cancel()
+        self._token += 1                    # disown whatever it reports
+        self._busy = False
+        self._job = None
+        self.win.set_busy(False, "")
+        self._set_enabled()
+
+
+def _human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024.0
+    return f"{n:.1f} GB"

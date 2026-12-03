@@ -350,6 +350,7 @@ class Pack:
         self.logs = []                   # (name, lines, bytes, parsed)
         self.empty = []
         self.notes = []                  # what could not be established
+        self.stopped = False             # True when the walk was given up on
 
     # -- what was running ---------------------------------------------------
 
@@ -494,14 +495,31 @@ class Pack:
             "dominant_warnings": [self._census(m, c) for m, c in self.dominant()],
             "unmatched_errors": self.unmatched_errors(),
             "notes": self.notes,
+            "stopped": self.stopped,
         }
 
 
 # ---------------------------------------------------------------------------
 
 
-def triage(run_path, max_cascade=25):
-    """Walk every log in a run once and come back with the pack."""
+# Often enough to keep a progress bar honest, rarely enough that the check
+# costs nothing: at roughly 160k lines a second, this is about four a second.
+PROGRESS_EVERY = 40_000
+
+
+def triage(run_path, max_cascade=25, on_progress=None, should_stop=None):
+    """Walk every log in a run once and come back with the pack.
+
+    The biggest run on the Mac this was written against is 2.5 GB and five
+    million lines, and takes half a minute. That is long enough that the caller
+    needs to be able to show progress and to give up, so both are offered:
+    `on_progress(lines_so_far, file_index, file_count, name)` is called
+    periodically, and `should_stop()` returning True ends the walk early.
+
+    A stopped walk still returns its pack, marked `stopped`, because what it
+    read is real -- but it says so, since an absent signature in a half-read
+    run means nothing at all.
+    """
     pack = Pack(run_path)
     if not run_path or not os.path.isdir(run_path):
         pack.notes.append(f"No run folder at {run_path}.")
@@ -514,7 +532,7 @@ def triage(run_path, max_cascade=25):
         return pack
 
     errors = []
-    for name in names:
+    for index, name in enumerate(names):
         path = os.path.join(run_path, name)
         size = os.path.getsize(path)
         lines = parsed = notes = blank = 0
@@ -522,6 +540,12 @@ def triage(run_path, max_cascade=25):
             with _open(path) as handle:
                 for raw in handle:
                     lines += 1
+                    if lines % PROGRESS_EVERY == 0:
+                        if on_progress:
+                            on_progress(pack.lines + lines, index, len(names), name)
+                        if should_stop and should_stop():
+                            pack.stopped = True
+                            break
                     if not raw.strip():
                         blank += 1
                         continue
@@ -541,6 +565,12 @@ def triage(run_path, max_cascade=25):
         pack.lines += lines
         pack.unparsed += lines - parsed - notes - blank
         pack.logs.append((name, lines, size, parsed))
+        if pack.stopped:
+            pack.notes.append(
+                "Stopped before the whole run was read. What is here was really "
+                "in the logs, but nothing can be concluded from a signature "
+                "being absent.")
+            break
         # Nothing but journald notes means the service logged nothing in the
         # window -- which is a finding, not an empty file to pass over.
         if parsed == 0:
