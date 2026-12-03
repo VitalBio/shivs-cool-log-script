@@ -266,6 +266,46 @@ def original_size(path):
         return 0
 
 
+# journald prints its own notes into the output: `-- No entries --` when the
+# window held nothing, and `-- Reboot --` or a `-- Logs begin at ... --` header
+# around real content. None of them are log lines.
+JOURNALD_NOTE = (b"-- No entries", b"-- Reboot --", b"-- Logs begin at",
+                 b"-- Journal begins at")
+
+# Enough to settle it. A file holding nothing but notes is a few dozen bytes;
+# one line of a real log is already longer than that, so the first chunk always
+# decides and a 2 GB log is never read to answer this.
+PEEK = 4096
+
+
+def holds_nothing(path):
+    """True when a log file carries no log lines at all.
+
+    Size is not the test. `-- No entries --` is sixteen bytes, so a service that
+    logged nothing in the window produces a file that a size check calls
+    perfectly healthy -- and a fetch where every service did that looks like it
+    worked until somebody opens the folder.
+    """
+    if original_size(path) == 0:
+        return True
+    try:
+        with open_log(path) as fh:
+            head = fh.read(PEEK)
+    except OSError:
+        return False
+    for raw in head.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if any(line.startswith(note) for note in JOURNALD_NOTE):
+            continue
+        return False          # a real line: it holds something
+    # Everything so far was a note. If there is more beyond the first chunk,
+    # say it holds something rather than guess -- the wrong way round here
+    # would hide a log that does have content.
+    return len(head) < PEEK
+
+
 def expand_run(run_path, dest_dir):
     """Write a plain-text copy of a run into dest_dir, for something that needs
     real files — attaching to Jira, say, where .gz would stop Jira previewing it."""

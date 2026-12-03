@@ -1,5 +1,22 @@
 # Changelog
 
+## v3.2.2
+
+**A fetch where the device logged nothing reported as a clean run.**
+
+journald writes `-- No entries --` when the window held nothing. That is a
+sixteen-byte file, and both the app and the script decided "did this come back
+empty?" by looking at the file size — so a perfectly healthy-looking folder
+could contain nothing at all. On the Mac this was found on, 68 files across 32
+runs were in that state, 22 of them runs where *every* service was silent.
+
+- History and the fetch result now say **every file came back empty**, or name
+  the services that were quiet, instead of reporting a successful fetch.
+- `gl` in a terminal says the same. It still saves the folder and exits 0 —
+  the device was reached and answered — but it no longer ends on *Done. Logs
+  saved to …* when there is nothing in there.
+- A run whose logs are all empty no longer claims a time span it hasn't got.
+
 ## v3.2.1
 
 **Attaching an older run to Jira failed with "No such file or folder".**

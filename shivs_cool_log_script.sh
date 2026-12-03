@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.2.1      (one number across all three scripts and the app)
+# VERSION: 3.2.2      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 
@@ -302,6 +302,17 @@ fi
 
 FAILED=0
 TOTAL=0
+EMPTY=0
+EMPTY_LIST=""
+
+# journald prints "-- No entries --" when the window held nothing. That is a
+# sixteen-byte file, so a check on size calls it a healthy log and a fetch
+# where every service was quiet reads as a success. A real log line starts
+# with a timestamp; journald's own notes are wrapped in dashes.
+file_has_entries() {
+  [[ -s "$1" ]] || return 1
+  grep -qvE '^(--.*--[[:space:]]*|[[:space:]]*)$' "$1"
+}
 # Worked out once: ssh_target asks the resolver, and the answer will not change
 # in the middle of one fetch.
 TARGET="$(ssh_target "$HOST")"
@@ -343,6 +354,10 @@ for service in $SERVICES; do
   echo "Fetching $service from $TARGET -> $outfile"
   if ssh "${SSH_OPTS[@]}" "$TARGET" "$remote_cmd" > "$outfile"; then
     result "$INDEX" ok
+    if ! file_has_entries "$outfile"; then
+      EMPTY=$((EMPTY + 1))
+      EMPTY_LIST="$EMPTY_LIST $short"
+    fi
   else
     echo "  WARNING: failed to fetch $service from $HOST" >&2
     FAILED=$((FAILED + 1))
@@ -370,10 +385,29 @@ if [[ "$FAILED" -gt 0 ]]; then
   echo "WARNING: $FAILED of $TOTAL services failed. The rest were saved." >&2
 fi
 
+# Reached the device, and it had nothing to say. Worth as much noise as a
+# failure, because the folder looks identical to a good one from the outside.
+SAVED=$((TOTAL - FAILED))
+if [[ "$EMPTY" -gt 0 && "$EMPTY" -eq "$SAVED" ]]; then
+  echo "" >&2
+  echo "WARNING: every service came back with no entries." >&2
+  echo "The device was reached and answered -- journald simply had nothing" >&2
+  echo "logged in this window. Try a longer one, or check the clock on the" >&2
+  echo "device if you expected something here." >&2
+elif [[ "$EMPTY" -gt 0 ]]; then
+  echo "" >&2
+  echo "WARNING: no entries in this window from:$EMPTY_LIST" >&2
+  echo "Those services may not be running." >&2
+fi
+
 # The menu passes GL_RUN_DIR_FILE so it can find out where the logs landed
 # without having to parse the output below.
 [[ -n "${GL_RUN_DIR_FILE:-}" ]] && printf '%s\n' "$RUN_DIR" > "$GL_RUN_DIR_FILE"
 
 record_run
 
-echo "Done. Logs saved to $RUN_DIR/"
+if [[ "$EMPTY" -gt 0 && "$EMPTY" -eq "$SAVED" ]]; then
+  echo "Saved to $RUN_DIR/ -- but every file in it is empty."
+else
+  echo "Done. Logs saved to $RUN_DIR/"
+fi

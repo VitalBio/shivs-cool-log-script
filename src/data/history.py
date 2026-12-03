@@ -133,11 +133,13 @@ class Run:
     def empty_files(self):
         """Files that came back with nothing in them — usually a service that isn't running.
 
-        Measured uncompressed: compression is skipped for empty files, but a run
-        gzipped by an older rule could still hold one.
+        Not a size check. journald writes `-- No entries --` when the window
+        held nothing, which is sixteen bytes of perfectly healthy-looking file,
+        so a run where every service logged nothing used to report as a clean
+        fetch.
         """
         return [f for f in self.files()
-                if os.path.exists(f) and archive.original_size(f) == 0]
+                if os.path.exists(f) and archive.holds_nothing(f)]
 
     # -- the window the device actually gave us ------------------------------
 
@@ -250,7 +252,7 @@ def _file_span(path):
     to decompressing it to disk, and only done when a run's detail is opened.
     """
     try:
-        if archive.original_size(path) == 0:
+        if archive.holds_nothing(path):
             return None, None
         if path.endswith(archive.SUFFIX):
             first = last = None
