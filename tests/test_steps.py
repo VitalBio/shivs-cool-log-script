@@ -266,5 +266,51 @@ class Labels(unittest.TestCase):
             attachment_label(name)
 
 
+class Tail(unittest.TestCase):
+    """What replaced the terminal box in the History panel."""
+
+    def setUp(self):
+        from ui.steps import OutputTail
+        self.tail = OutputTail()
+
+    def test_it_keeps_the_last_words_of_a_failure(self):
+        self.tail.append_text("$ glj PROD-9007 /x --yes\n\n")
+        self.tail.append_text("  Ticket:  PROD-9007  Device Recovery\n")
+        self.tail.append_text("  4 of 5 attached. These did not:\n"
+                              "    a.txt (rejected as too large)\n"
+                              "  https://vitalbio.atlassian.net/browse/PROD-9007\n")
+        self.assertEqual(self.tail.tail(3),
+                         ["4 of 5 attached. These did not:",
+                          "a.txt (rejected as too large)",
+                          "https://vitalbio.atlassian.net/browse/PROD-9007"])
+
+    def test_the_command_echo_is_not_a_reason(self):
+        """It is the line the panel showed before anything went wrong."""
+        self.tail.append_text("$ glj PROD-9007 /x --yes\n")
+        self.tail.append_text("  PROD-9007 doesn't exist, or your account "
+                              "can't see it.\n")
+        self.assertEqual(self.tail.tail(3),
+                         ["PROD-9007 doesn't exist, or your account can't see it."])
+
+    def test_blank_lines_are_not_kept(self):
+        self.tail.append_text("\n\n   \n  real\n\n")
+        self.assertEqual(self.tail.lines, ["real"])
+
+    def test_it_does_not_grow_without_bound(self):
+        for i in range(500):
+            self.tail.append_text(f"line {i}\n")
+        self.assertEqual(len(self.tail.lines), self.tail.keep)
+        self.assertEqual(self.tail.lines[-1], "line 499")
+
+    def test_clearing_forgets_the_last_run(self):
+        self.tail.append_text("something went wrong\n")
+        self.tail.clear()
+        self.assertEqual(self.tail.tail(), [])
+
+    def test_it_answers_to_what_a_console_is_asked(self):
+        for call in ("show", "hide", "flush"):
+            getattr(self.tail, call)()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

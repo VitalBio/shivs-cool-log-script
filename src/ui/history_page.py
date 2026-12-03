@@ -22,9 +22,9 @@ from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_RO
                        host_label, human_size, make_table, mono, natural, reset_rows,
                        reveal, search_box, small, title)
 from ui.runner import ProcRunner
-from ui.steps import StepFeed
-from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, SUBTLE
-from ui.widgets import Console, PageHeader, StepBar
+from ui.steps import OutputTail, StepFeed
+from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, RED, SUBTLE
+from ui.widgets import PageHeader, StepBar
 
 ALL_HOSTS = "All devices"
 
@@ -71,10 +71,12 @@ class HistoryPage(QWidget):
         # One row of circles, two things that move it. The verbs differ because
         # the panel is the only thing saying which of them is happening.
         self._fetch_feed = StepFeed(self.steps, self.step, verb="Collecting",
-                                    label=driver_label, on_marker=self._show_steps)
+                                    label=driver_label, on_marker=self._show_steps,
+                                    on_change=self._mark_failures)
         self._attach_feed = StepFeed(self.steps, self.step, verb="Attaching",
                                      label=attachment_label,
-                                     on_marker=self._show_steps)
+                                     on_marker=self._show_steps,
+                                     on_change=self._mark_failures)
 
     # ── left column ───────────────────────────────────────────────────────────
 
@@ -251,12 +253,43 @@ class HistoryPage(QWidget):
         self.step.hide()
         card.body.addWidget(self.step)
 
-        self.console = Console("Output from a re-download shows here.")
-        self.console.setMaximumHeight(110)
-        self.console.hide()
-        card.body.addWidget(self.console)
+        # What went wrong, in one place, and only when something did. This was
+        # a terminal box: unread when an upload worked, and when one failed the
+        # sentence that mattered was its last line. The script still says
+        # everything it said before -- it is kept rather than shown.
+        self.d_error = small("", RED, 12)
+        self.d_error.setWordWrap(True)
+        self.d_error.hide()
+        card.body.addWidget(self.d_error)
+
+        self.console = OutputTail()
         self._set_detail_enabled(False)
         return card
+
+    # ── saying what went wrong ────────────────────────────────────────────────
+
+    def _clear_error(self):
+        self.d_error.setText("")
+        self.d_error.hide()
+
+    def _show_error(self, headline, tail=True):
+        """What went wrong, in the most specific words available.
+
+        When a script failed it has already said why, and its sentence names
+        the file and the reason. `headline` is the fallback for when it said
+        nothing useful, and the whole message for the cases this panel knows
+        more about than the script does.
+        """
+        said = [line for line in self.console.tail(3) if line] if tail else []
+        self.d_error.setText("\n".join(said) if said else headline)
+        self.d_error.show()
+
+    def _mark_failures(self):
+        """A failed circle is red; so is the line counting them off."""
+        failed = sum(1 for s in self.steps.states if s == self.steps.FAILED)
+        self.step.setStyleSheet(
+            f"color:{RED if failed else MUTED}; font-size:12px;")
+        return failed
 
     def _set_detail_enabled(self, on, can_replay=True):
         self.replay_btn.setEnabled(on and can_replay)
@@ -413,8 +446,8 @@ class HistoryPage(QWidget):
         ticket = (ticket or "").strip()
         if not (ok and ticket):
             return
-        self.console.show()
         self.console.clear()
+        self._clear_error()
         # An absolute path, because yesterday's runs have been moved into
         # OLD_LOGS and the relative one no longer resolves from the log root.
         path = run.path()
@@ -428,11 +461,23 @@ class HistoryPage(QWidget):
             self.console.append_text("Unpacking the compressed run first…\n")
             written = archive.expand_run(run.path(), os.path.join(temp_root, run.host))
             if not written:
-                self.console.append_text("Couldn't unpack it.\n")
+                self._show_error("Couldn't unpack the compressed run, so "
+                                 "nothing was attached.", tail=False)
                 return
             path = os.path.join(temp_root, run.host)
         self.win.attach_to_jira(ticket, run.run_dir, self.console, None, path=path,
-                                temp_root=temp_root, feed=self._attach_feed)
+                                temp_root=temp_root, feed=self._attach_feed,
+                                on_done=self._attach_finished)
+
+    def _attach_finished(self, code):
+        failed = self._mark_failures()
+        if code == 0 and not failed:
+            return
+        # Either way the uploader has already named the file and the reason;
+        # these are the fallbacks for when it managed neither.
+        total = len(self.steps.states)
+        self._show_error(f"{failed} of {total} didn't attach." if failed and total
+                         else "Nothing was attached.")
 
     # ── re-downloading ────────────────────────────────────────────────────────
 
@@ -458,9 +503,9 @@ class HistoryPage(QWidget):
 
         self._pending = dict(host=run.host, type=device_type, since=since, until=until,
                              nick=run.nick, ticket=run.ticket)
-        self.console.show()
         self.console.clear()
         self.console.append_text(f"$ {pretty}\n\n")
+        self._clear_error()
         self.replay_btn.setEnabled(False)
         self.stop_btn.show()
         self.win.set_busy(True, f"Re-downloading from {run.host}…")
@@ -482,6 +527,7 @@ class HistoryPage(QWidget):
         self.steps.hide()
         self.step.hide()
         self.step.setText("")
+        self._clear_error()
 
     def _replay_output(self, text):
         plain = self._fetch_feed.feed(text)
@@ -498,8 +544,18 @@ class HistoryPage(QWidget):
         self.stop_btn.hide()
         self.replay_btn.setEnabled(True)
         if code != 0 or not run_dir or not pending:
-            self.win.set_busy(False, "Re-download stopped." if code == -1 else "Re-download failed.")
+            stopped = code == -1
+            self.win.set_busy(False, "Re-download stopped." if stopped
+                              else "Re-download failed.")
+            if not stopped:
+                self._show_error("The re-download didn't work.")
             return
-        self.console.append_text(f"\nSaved to {run_dir}\n")
+        failed = self._mark_failures()
+        if failed:
+            # The folder landed and is worth keeping. Some of it is missing,
+            # and that is the one thing worth saying out loud.
+            self._show_error(f"{failed} of {len(self.steps.states)} services "
+                             f"didn't come back. The rest were saved.",
+                             tail=False)
         self.win.set_busy(False, f"Re-downloaded to {run_dir}")
         self.win.reload_history()

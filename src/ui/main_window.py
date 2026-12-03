@@ -228,7 +228,7 @@ class MainWindow(QMainWindow):
     # ── Jira ──────────────────────────────────────────────────────────────────
 
     def attach_to_jira(self, ticket, run_dir, console, result_label, path=None,
-                       temp_root="", feed=None):
+                       temp_root="", feed=None, on_done=None):
         """Hand a run to `glj`, which does the uploading and the size arithmetic.
 
         `path` is what glj is given, when that differs from the run itself — the
@@ -240,7 +240,8 @@ class MainWindow(QMainWindow):
 
         `feed` is a StepFeed, when the page that asked has a row of circles to
         move. The uploader only prints the markers it needs, so a page without
-        one costs nothing.
+        one costs nothing. `on_done` is handed the exit code afterwards, for a
+        page that says in its own words when something didn't work.
         """
         if self.jira.running():
             QMessageBox.information(self, APP_TITLE, "An upload is already running.")
@@ -249,7 +250,8 @@ class MainWindow(QMainWindow):
         if not script:
             return
         target = path or run_dir
-        self._jira_pending = (ticket, run_dir, console, result_label, temp_root, feed)
+        self._jira_pending = (ticket, run_dir, console, result_label, temp_root,
+                              feed, on_done)
         console.append_text(f"\n$ glj {ticket} {target} --yes\n\n")
         self.set_busy(True, f"Attaching to {ticket}…")
 
@@ -281,7 +283,7 @@ class MainWindow(QMainWindow):
         pending, self._jira_pending = self._jira_pending, None
         if not pending:
             return
-        ticket, run_dir, console, result_label, temp_root, feed = pending
+        ticket, run_dir, console, result_label, temp_root, feed, on_done = pending
         if feed is not None:
             rest = feed.flush()
             if rest:
@@ -304,7 +306,9 @@ class MainWindow(QMainWindow):
                 result_label.setText(f"{result_label.text()}  ·  {msg}")
             self.set_busy(False, msg)
         else:
-            self.set_busy(False, f"Couldn't attach to {ticket} — see the output.")
+            self.set_busy(False, f"Couldn't attach to {ticket}.")
+        if on_done is not None:
+            on_done(code)
 
     # ── updates ───────────────────────────────────────────────────────────────
     #

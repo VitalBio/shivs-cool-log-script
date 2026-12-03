@@ -64,9 +64,10 @@ class FetchPage(QWidget):
         # markers are the same three lines either way; only the verb and what
         # a name means differ.
         self._fetch_feed = StepFeed(self.steps, self.step, verb="Collecting",
-                                    label=driver_label)
+                                    label=driver_label, on_change=self._mark_failures)
         self._attach_feed = StepFeed(self.steps, self.step, verb="Attaching",
-                                     label=attachment_label)
+                                     label=attachment_label,
+                                     on_change=self._mark_failures)
 
     # ── the form ──────────────────────────────────────────────────────────────
 
@@ -397,6 +398,13 @@ class FetchPage(QWidget):
         self.fetch_btn.setText("Fetching…" if busy else "Fetch logs")
         self.cancel_btn.setVisible(busy)
         self.win.set_busy(busy, note)
+
+    def _mark_failures(self):
+        """A failed circle is red; so is the line counting them off."""
+        failed = sum(1 for s in self.steps.states if s == self.steps.FAILED)
+        self.step.setStyleSheet(
+            f"color:{RED if failed else MUTED}; font-size:12px;")
+        return failed
 
     def _on_output(self, text):
         """Pull the progress markers out; everything else is the script talking."""
