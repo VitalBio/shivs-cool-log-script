@@ -352,5 +352,12 @@ def self_check(cfg=None):
             print(f"{'':14}  {check.hint}")
         if check.command:
             print(f"{'':14}  $ {check.command}")
+    # Only in the diagnostic, never on a page refresh: this one costs a
+    # round trip to Jira, and the point of it is the .app rather than the
+    # source tree -- a bundle gets launchd's environment, not a shell's.
+    from data import ticket
+    if ticket.ready():
+        ok, detail = ticket.whoami()
+        print(f"{'Jira, live':<14}: {'ok  ' if ok else 'NO  '}{detail}")
     print(f"summary       : {summary(cfg)}")
     return 0

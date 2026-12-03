@@ -654,3 +654,19 @@ def to_markdown(ticket, pack=None, note=True):
         add(f"<{ticket.url()}>")
     add("")
     return "\n".join(out)
+
+
+def whoami():
+    """Prove the saved credentials actually work. (ok, detail).
+
+    `ready()` only says the files exist. This is the difference between "a
+    token is saved" and "Jira accepts it", which is the same distinction the
+    Claude check draws between signed in and a call that works -- and it is
+    the check that matters inside the built .app, where the environment is
+    launchd's rather than a shell's.
+    """
+    ok, data, detail = _curl("myself?expand=groups", timeout=30)
+    if not ok:
+        return False, detail
+    name = (data or {}).get("displayName") or (data or {}).get("accountId") or "?"
+    return True, f"authenticated as {name}"
