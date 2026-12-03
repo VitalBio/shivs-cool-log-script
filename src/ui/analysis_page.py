@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
 from app_info import APP_TITLE
-from data import triage
+from data import analysis_setup, config, source, triage
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
 from ui.widgets import PageHeader
@@ -35,7 +35,7 @@ from ui.widgets import PageHeader
 # app, so it runs on the pool and reports back.
 
 class _Signals(QObject):
-    done     = pyqtSignal(int, object, str)         # token, pack, error text
+    done     = pyqtSignal(int, object, object, str)  # token, pack, sources, error
     progress = pyqtSignal(int, int, int, int, str)  # token, lines, i, n, name
 
 
@@ -48,10 +48,11 @@ class TriageJob(QRunnable):
     findings under the second one's name.
     """
 
-    def __init__(self, token, run_path):
+    def __init__(self, token, run_path, repo=""):
         super().__init__()
         self.token = token
         self.run_path = run_path
+        self.repo = repo          # device-sw, or "" when it is switched off
         self.signals = _Signals()
         self._stop = False
 
@@ -67,9 +68,21 @@ class TriageJob(QRunnable):
                     self.signals.progress.emit(self.token, lines, i, n, name),
                 should_stop=lambda: self._stop)
         except Exception as exc:                     # never kill the pool
-            self.signals.done.emit(self.token, None, f"{type(exc).__name__}: {exc}")
+            self.signals.done.emit(self.token, None, {}, f"{type(exc).__name__}: {exc}")
             return
-        self.signals.done.emit(self.token, pack, "")
+
+        # Source resolution runs here too: it is a handful of short git reads,
+        # a third of a second on a typical run, and doing it on the UI thread
+        # would stutter the window for no reason. It is also allowed to fail
+        # without taking the run down -- the evidence stands on its own, and a
+        # citation is something added to it.
+        sources = {}
+        if self.repo and not self._stop:
+            try:
+                sources = source.for_pack(pack, self.repo)
+            except Exception:
+                sources = {}
+        self.signals.done.emit(self.token, pack, sources, "")
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +95,7 @@ class AnalysisPage(QWidget):
         self.win = win
         self.run = None
         self.pack = None
+        self.sources = {}          # where: Location, when device-sw is on
         self._busy = False
         self._token = 0            # which read the page is waiting for
         self._job = None
@@ -226,6 +240,7 @@ class AnalysisPage(QWidget):
         """Point the page at a run. `start` reads it straight away."""
         self.run = run
         self.pack = None
+        self.sources = {}
         if run is None:
             self.subject.setText("No run chosen yet.")
             self.subject_sub.setText("")
@@ -259,12 +274,13 @@ class AnalysisPage(QWidget):
             self.stop()
         self._busy = True
         self.pack = None
+        self.sources = {}
         self._token += 1
         self._set_enabled()
         self.note.setText("Reading…")
         self.view.setMarkdown("")
         self.win.set_busy(True, "Reading the run…")
-        self._job = TriageJob(self._token, self.run.path())
+        self._job = TriageJob(self._token, self.run.path(), repo=self._repo())
         self._job.signals.done.connect(self._finished)
         self._job.signals.progress.connect(self._progress)
         QThreadPool.globalInstance().start(self._job)
@@ -275,7 +291,7 @@ class AnalysisPage(QWidget):
         self.note.setText(f"Reading… {lines:,} lines so far "
                           f"({index + 1} of {count}: {name[:48]})")
 
-    def _finished(self, token, pack, error):
+    def _finished(self, token, pack, sources, error):
         if token != self._token:
             # A read the page is no longer waiting for. Letting it through
             # would show one run's findings under another run's name.
@@ -289,13 +305,34 @@ class AnalysisPage(QWidget):
             self._set_enabled()
             return
         self.pack = pack
+        self.sources = sources or {}
         self.view.setMarkdown(self._with_context(pack))
         shrink = ""
         on_disk = sum(size for _, _, size, _ in pack.logs)
         if on_disk:
-            shrink = f" — {_human(on_disk)} of log read down to {_human(len(pack.to_markdown()))}"
+            shrink = (f" — {_human(on_disk)} of log read down to "
+                      f"{_human(len(pack.to_markdown(sources=self.sources)))}")
+        cited = sum(1 for loc in self.sources.values() if loc.found())
+        if cited:
+            shrink += f". {cited} line(s) traced to source"
+        elif self._repo() and self.sources:
+            shrink += ". No source could be traced — see the end of the report"
         self.note.setText(f"{pack.lines:,} lines across {len(pack.logs)} logs{shrink}.")
         self._set_enabled()
+
+    def _repo(self):
+        """The device-sw clone, or "" -- the opt-in is checked here, once.
+
+        Off by default and off for everyone who has not said they have the
+        repo. The page works without it; findings then cite the log line
+        rather than the code.
+        """
+        cfg = config.load()
+        if not analysis_setup.device_sw_enabled(cfg):
+            return ""
+        path = analysis_setup.device_sw_path(cfg)
+        ok, _ = analysis_setup.device_sw_state(path)
+        return path if ok else ""
 
     def _with_context(self, pack):
         """The pack, plus whatever the user typed, kept clearly apart from it.
@@ -304,7 +341,7 @@ class AnalysisPage(QWidget):
         Running them together would let one be read with the authority of the
         other, so the page says which is which.
         """
-        md = pack.to_markdown()
+        md = pack.to_markdown(sources=self.sources)
         symptom = self.symptom.text().strip()
         ticket = self.ticket.text().strip()
         if not (symptom or ticket):

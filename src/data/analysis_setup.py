@@ -263,17 +263,37 @@ def has_commit(path, commit):
     """
     if not commit or not os.path.isdir(path):
         return False
-    code, out, _ = _git(path, "cat-file", "-t", commit, timeout=15)
-    return code == 0 and out.strip() == "commit"
+    def look():
+        code, out, _ = _git(path, "cat-file", "-t", commit, timeout=15)
+        return code == 0 and out.strip() == "commit"
+    return _memo(f"has:{path}:{commit}", look)
 
 
 def fetch_commit(path, commit):
-    """Fetch, then look again. Returns True if the commit is there afterwards."""
+    """Fetch, then look again. Returns (got_it, what happened).
+
+    The reason for the second half: a fetch that fails -- no network, no SSH
+    key for a private repo, a remote that has gone -- and a fetch that works
+    but simply does not have the commit both end with the commit absent. Those
+    are different problems with different fixes, and a bare False tells the
+    person neither. One real case on this machine: a build whose commit was
+    never pushed, where every other explanation was wrong.
+
+    Only the object database is written. No checkout, no branch change, so
+    whatever the person has open stays as they left it.
+    """
     if has_commit(path, commit):
-        return True
-    _git(path, "fetch", "--all", "--tags", "--quiet", timeout=180)
+        return True, "already here"
+    code, _, err = _git(path, "fetch", "--all", "--tags", "--quiet", timeout=180)
     _cache.pop(f"device_sw:{path}", None)
-    return has_commit(path, commit)
+    _cache.pop(f"has:{path}:{commit}", None)
+    if code != 0:
+        first = (err or "").strip().splitlines()
+        return False, f"the fetch failed: {first[0][:120] if first else 'no reason given'}"
+    if has_commit(path, commit):
+        return True, "fetched"
+    return False, ("fetched fine, and the remote does not have this commit — "
+                   "it was probably built from code that was never pushed")
 
 
 # ---------------------------------------------------------------------------

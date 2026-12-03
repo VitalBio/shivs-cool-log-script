@@ -707,9 +707,22 @@ def _clock(ts):
     return ts.strftime("%H:%M:%S") if ts else "?"
 
 
-def _render(pack):
+def _render(pack, sources=None):
+    """The pack as markdown. `sources` is optional.
+
+    When the caller has a device-sw clone it passes {where: Location} from
+    source.for_pack, and the first error and the cascade gain a file and a
+    line of real code. Without it everything below is unchanged: a citation
+    enriches the evidence, it is never what makes the evidence valid.
+    """
     out = []
     add = out.append
+    sources = sources or {}
+
+    def cite(where):
+        """` — host/shared/src/x.rs:302` when that is known, else nothing."""
+        loc = sources.get(where)
+        return f" — `{loc.cite()}`" if loc is not None and loc.found() else ""
 
     add(f"# Run {os.path.basename(pack.run_path)}")
     add("")
@@ -754,11 +767,28 @@ def _render(pack):
     add("")
     if pack.first_error:
         e = pack.first_error
-        add(f"`{_clock(e.ts)}` **{e.component}** at `{e.where()}`")
+        add(f"`{_clock(e.ts)}` **{e.component}** at `{e.where()}`{cite(e.where())}")
         add("")
         add("```")
         add(e.message[:MAX_MESSAGE])
         add("```")
+        first_loc = sources.get(e.where())
+        if first_loc is not None and first_loc.found():
+            add("")
+            add("The line that raised it:")
+            add("")
+            add("```rust")
+            add(first_loc.text())
+            add("```")
+            if first_loc.is_target:
+                add("")
+                add(f"`{e.where()}` is a tracing target, not a module — these "
+                    "lines are forwarded from elsewhere, so the file above is "
+                    "where they are printed, not where the failure happened.")
+            elif first_loc.inline_of:
+                add("")
+                add(f"`{first_loc.inline_of}` is written inline in that file, "
+                    "so it has no file of its own.")
         cascade = pack.cascade()
         if cascade:
             add("")
@@ -770,7 +800,7 @@ def _render(pack):
             for item in cascade[:10]:
                 msg = item["message"].split("{")[0].strip()[:70]
                 add(f"| {item['after_seconds']:.3f} | {item['component']} | "
-                    f"`{item['at_source']}` | {msg} |")
+                    f"`{item['at_source']}`{cite(item['at_source'])} | {msg} |")
     else:
         add("No ERROR-level line in this window.")
 
@@ -803,8 +833,9 @@ def _render(pack):
         add("|---|---|---|---|")
         for message, count in errors:
             event = pack.loud_example.get(message)
+            where = event.where() if event else ""
             add(f"| {count} | {pack.who(message)} | "
-                f"`{event.where() if event else ''}` | {message[:110]} |")
+                f"`{where}`{cite(where)} | {message[:110]} |")
 
     unmatched = pack.unmatched_errors()
     if unmatched:
@@ -821,8 +852,9 @@ def _render(pack):
         add("|---|---|---|---|")
         for message, count in warnings:
             event = pack.loud_example.get(message)
+            where = event.where() if event else ""
             add(f"| {count} | {pack.who(message)} | "
-                f"`{event.where() if event else ''}` | {message[:110]} |")
+                f"`{where}`{cite(where)} | {message[:110]} |")
 
     # -- what this cannot tell you -----------------------------------------
     add("")
@@ -838,6 +870,11 @@ def _render(pack):
     if not pack.commit():
         add("- Components disagreed on build, so there is no single commit to "
             "read the source at.")
+    if sources:
+        unresolved = Counter(loc.missing for loc in sources.values()
+                             if not loc.found() and loc.missing)
+        for reason, count in unresolved.most_common():
+            add(f"- {count} source location(s) could not be read: {reason}.")
     add("")
     return "\n".join(out)
 
