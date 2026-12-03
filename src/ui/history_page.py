@@ -379,20 +379,24 @@ class HistoryPage(QWidget):
             return
         self.console.show()
         self.console.clear()
-        path = None
+        # An absolute path, because yesterday's runs have been moved into
+        # OLD_LOGS and the relative one no longer resolves from the log root.
+        path = run.path()
+        temp_root = ""
         if run.compressed():
             # glj uploads .txt files so Jira can preview them in the browser.
             # A .gz would attach fine and be unreadable without downloading it,
             # so unpack a copy and hand that over instead.
             import tempfile
-            path = tempfile.mkdtemp(prefix="lorekeeper-attach-")
+            temp_root = tempfile.mkdtemp(prefix="lorekeeper-attach-")
             self.console.append_text("Unpacking the compressed run first…\n")
-            written = archive.expand_run(run.path(), os.path.join(path, run.host))
+            written = archive.expand_run(run.path(), os.path.join(temp_root, run.host))
             if not written:
                 self.console.append_text("Couldn't unpack it.\n")
                 return
-            path = os.path.join(path, run.host)
-        self.win.attach_to_jira(ticket, run.run_dir, self.console, None, path=path)
+            path = os.path.join(temp_root, run.host)
+        self.win.attach_to_jira(ticket, run.run_dir, self.console, None, path=path,
+                                temp_root=temp_root)
 
     # ── re-downloading ────────────────────────────────────────────────────────
 

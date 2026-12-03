@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.2.0      (one number across all three scripts and the app)
+# VERSION: 3.2.1      (one number across all three scripts and the app)
 # Menu front-end for shivs_cool_log_script.sh -- run it as `glm`.
 # Every screen just builds a normal command line and prints it before running,
 # so anyone who uses this a few times can graduate to typing `gl` directly.

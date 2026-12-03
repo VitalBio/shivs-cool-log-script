@@ -1,5 +1,22 @@
 # Changelog
 
+## v3.2.1
+
+**Attaching an older run to Jira failed with "No such file or folder".**
+
+A run folder is moved into `OLD_LOGS` when the day rolls over, but History was
+still handing `glj` the path the run had on the day it was fetched —
+`LOGS_12_02_26/proto-0028/...` — which no longer resolves from the log root.
+Attaching worked for a run fetched today and failed for every older one.
+
+History now passes the folder's real location, and `glj` itself looks in the
+archive before giving up, so the same path typed in a terminal works too. The
+error, if a path really is wrong, now says where it looked.
+
+- Attaching a **compressed** run is tested against a real gzipped run for the
+  first time, rather than a stand-in. It unpacks a copy, uploads readable
+  `.txt` files, and the copy is the only thing cleaned up afterwards.
+
 ## v3.2.0
 
 - **A fetch shows its drivers as steps instead of a wall of text.** A row of

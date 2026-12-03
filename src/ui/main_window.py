@@ -217,12 +217,16 @@ class MainWindow(QMainWindow):
 
     # ── Jira ──────────────────────────────────────────────────────────────────
 
-    def attach_to_jira(self, ticket, run_dir, console, result_label, path=None):
+    def attach_to_jira(self, ticket, run_dir, console, result_label, path=None,
+                       temp_root=""):
         """Hand a run to `glj`, which does the uploading and the size arithmetic.
 
-        `path` is what glj is given, when that differs from the run itself — a
-        compressed run is unpacked to a temp folder first. `run_dir` is still
-        what the ticket is recorded against, so History credits the real run.
+        `path` is what glj is given, when that differs from the run itself — the
+        folder's real location once it has been archived, or a temp copy of a
+        compressed run. `run_dir` is still what the ticket is recorded against,
+        so History credits the real run. `temp_root`, when set, is a folder this
+        made only for the upload and must delete afterwards; it is never a path
+        holding the only copy of anything.
         """
         if self.jira.running():
             QMessageBox.information(self, APP_TITLE, "An upload is already running.")
@@ -231,7 +235,7 @@ class MainWindow(QMainWindow):
         if not script:
             return
         target = path or run_dir
-        self._jira_pending = (ticket, run_dir, console, result_label, path)
+        self._jira_pending = (ticket, run_dir, console, result_label, temp_root)
         console.append_text(f"\n$ glj {ticket} {target} --yes\n\n")
         self.set_busy(True, f"Attaching to {ticket}…")
 
@@ -248,12 +252,12 @@ class MainWindow(QMainWindow):
         pending, self._jira_pending = self._jira_pending, None
         if not pending:
             return
-        ticket, run_dir, console, result_label, temp = pending
+        ticket, run_dir, console, result_label, temp_root = pending
         console.flush()
-        if temp:
+        if temp_root:
             # The unpacked copy was only ever for the upload.
             import shutil
-            shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
+            shutil.rmtree(temp_root, ignore_errors=True)
         if code == 0:
             history.set_ticket(run_dir, ticket)
             self.reload_history()

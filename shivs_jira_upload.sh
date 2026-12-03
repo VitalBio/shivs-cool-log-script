@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.2.0      (one number across all three scripts and the app)
+# VERSION: 3.2.1      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -198,6 +198,20 @@ normalize_ticket() {
   printf '%s' "$t" | tr '[:lower:]' '[:upper:]'
 }
 
+# A run folder keeps its name when the day rolls over and it is moved into the
+# archive, so a path recorded yesterday -- LOGS_12_02_26/host/stamp -- no longer
+# resolves from $HOME. Try it as given, then under the log root, then under the
+# archive, which is where anything older than today has ended up.
+resolve_target() {
+  local t="$1" c
+  if [[ -e "$t" ]]; then printf '%s' "$t"; return 0; fi
+  case "$t" in /*) return 1 ;; esac
+  for c in "$LOG_ROOT/$t" "$LOG_ROOT/$ARCHIVE_DIR/$t"; do
+    if [[ -e "$c" ]]; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+
 # Newest timestamped run folder across today's logs and the archive.
 newest_run() {
   local d
@@ -240,7 +254,9 @@ if [[ -z "$TARGET" ]]; then
   [[ -n "$TARGET" ]] || die "No log runs found under $LOG_ROOT. Fetch some first with gl."
   printf '  Using the most recent run: %s\n' "${TARGET#$LOG_ROOT/}"
 fi
-[[ -e "$TARGET" ]] || die "No such file or folder: $TARGET"
+ASKED="$TARGET"
+TARGET="$(resolve_target "$ASKED")" || die "$(printf "No such file or folder: %s\n  Looked in %s and %s." \
+  "$ASKED" "$LOG_ROOT" "$LOG_ROOT/$ARCHIVE_DIR")"
 
 load_creds
 
