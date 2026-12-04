@@ -64,13 +64,21 @@ def forget():
 class Check:
     """One prerequisite: whether it is here, and what to do if it is not."""
 
-    def __init__(self, key, title, ok, detail, hint="", command=""):
+    def __init__(self, key, title, ok, detail, hint="", command="",
+                 terminal="", note=""):
         self.key = key
         self.title = title
         self.ok = ok
         self.detail = detail
         self.hint = hint              # what the user should do
         self.command = command        # ...and the line to run, if there is one
+        # A button that opens Terminal with `command` already running, and
+        # what to call it. Only where firing the command off unattended is
+        # the right thing: installing a small tool, signing in. Cloning
+        # device-sw is 23,000 commits into a folder someone should choose, so
+        # that one stays a command to copy.
+        self.terminal = terminal      # button label, or "" for none
+        self.note = note              # one line printed above it in Terminal
 
     def __repr__(self):
         return f"<Check {self.key} ok={self.ok} {self.detail!r}>"
@@ -199,12 +207,19 @@ def claude_check():
             "Not found on this Mac.",
             "Install it, then press Check. Reading a run works without it; "
             "turning that into a root cause does not.",
-            "curl -fsSL https://claude.ai/install.sh | bash")
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            terminal="Install it",
+            note="Installing Claude Code. This is the official installer from "
+                 "claude.ai.")
     ok, detail = claude_auth()
     if not ok:
         return Check("claude", "Claude Code", False, f"Found at {binary} — {detail}.",
-                     "Sign in once in a terminal, then press Check.",
-                     "claude auth login")
+                     "Sign in once — it opens your browser. This app never "
+                     "sees the login.",
+                     f"{binary} auth login",
+                     terminal="Sign in",
+                     note="Signing in to Claude. A browser will open; come "
+                          "back here when it is done.")
     # Deliberately not called "ready": this is what the CLI says about its
     # stored credentials, which is not the same as a call working from here.
     return Check("claude", "Claude Code", True,

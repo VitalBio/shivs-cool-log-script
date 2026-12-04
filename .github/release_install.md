@@ -29,16 +29,19 @@ retrying, because the error is misleading.
 Fetching needs none of this. **Settings → Analysis** is the checklist — a dot
 per item, what is wrong with it, and a **Copy command** button for the fix.
 
-**Claude Code**, which is what reads a run and tells you what went wrong:
+**Claude Code**, which is what reads a run and tells you what went wrong.
+Press **Install it** on that row, then **Sign in** — each opens Terminal with
+the command already running, and the window re-checks itself when you come
+back. The commands, if you'd rather read them first:
 
 ```
 curl -fsSL https://claude.ai/install.sh | bash
 claude auth login
 ```
 
-Then press **Check again** in Settings, and **Ask it something** — stored
-credentials can say *signed in* while a real call fails, and only an actual
-call tells those apart.
+Signing in is Claude's own browser flow; the app never sees the login. Then
+press **Ask it something** — stored credentials can say *signed in* while a
+real call fails, and only an actual call tells those apart.
 
 **device-sw**, optional, which turns `conductor::subsystem:495` into a file and
 a line number. Clone it anywhere, tick *I have device-sw cloned on this Mac*,

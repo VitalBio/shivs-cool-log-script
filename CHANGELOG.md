@@ -5,6 +5,30 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.3.3
+
+**Setting up Claude Code no longer means copying a command either.**
+
+The **Claude Code** row in Settings → Analysis now has an **Install it**
+button, and once it is installed, a **Sign in** button. Each opens Terminal
+with the command already running. Come back to the window and it checks again
+by itself — no copying, no switching apps by hand, no remembering to press
+**Check again**.
+
+- Installing runs a shell script and signing in opens a browser, so both
+  genuinely belong in a terminal. What wasn't necessary was making you carry
+  the command there.
+- **Copy** sits next to each button for anyone who would rather read the line
+  first, or run it on another Mac.
+- The app never sees your Claude login. Signing in is Claude's own browser
+  flow and the credentials stay with it.
+- Cloning **device-sw** deliberately keeps its *Copy command* and no button:
+  23,000 commits into a folder you should choose is not something to fire off
+  on one click.
+
+With this and 3.3.2, every prerequisite on that card can be dealt with from
+the window.
+
 ## v3.3.2
 
 **Setting up Jira no longer means opening a terminal.**

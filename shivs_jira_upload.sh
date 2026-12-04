@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.3.2      (one number across all three scripts and the app)
+# VERSION: 3.3.3      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token

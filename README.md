@@ -263,23 +263,27 @@ about one, and the report names whichever were missing:
 with it, and a **Copy command** button for the fix. Work down it until all
 three are green.
 
-**1. Claude Code.** In a terminal:
+**1. Claude Code.** The Claude Code row has an **Install it** button, and
+once it is installed, a **Sign in** button. Each opens Terminal with the
+command already running — installing is a shell script and signing in opens a
+browser, so both genuinely belong in a terminal, but neither needs you to copy
+anything. Come back to the window and it re-checks by itself.
+
+The commands, if you would rather read them first (**Copy** next to each
+button puts them on the clipboard):
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
-```
-
-Then sign in once — a browser opens, and you sign in with the account you
-already use for Claude:
-
-```bash
 claude auth login
 ```
 
-Back in Settings press **Check again**, then **Ask it something**. That second
-button sends one trivial question and reports what came back. It is worth
-pressing: stored credentials can say *signed in* while a real call fails on an
-expired session, and only an actual call tells the two apart.
+The app never sees your Claude login: signing in is Claude's own browser flow
+and the credentials stay with it.
+
+Then press **Ask it something**. It sends one trivial question and reports what
+came back. It is worth pressing: stored credentials can say *signed in* while a
+real call fails on an expired session, and only an actual call tells the two
+apart.
 
 **2. device-sw**, if you want findings to cite source. Clone it anywhere:
 

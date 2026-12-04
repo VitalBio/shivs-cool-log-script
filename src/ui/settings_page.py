@@ -29,6 +29,15 @@ class SettingsPage(QWidget):
         super().__init__()
         self.win = window
         self.setObjectName("page")
+        # Set when a step has been handed to Terminal, so coming back to the
+        # window re-runs the checks. Asking macOS about this on every switch
+        # would mean three subprocesses every time someone alt-tabs; asking
+        # only when we sent them away costs nothing and covers the one case
+        # where the card is out of date.
+        self._await_terminal = False
+        app = QApplication.instance()
+        if app is not None:
+            app.applicationStateChanged.connect(self._came_back)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 24, 28, 0)
@@ -222,17 +231,53 @@ class SettingsPage(QWidget):
             self.analysis_grid.addWidget(body, row, 2)
             self.analysis_grid.setColumnStretch(2, 1)
             if check.key == "jira" and not check.ok and scripts.jira_script():
-                btn = QPushButton("Set up…")
-                btn.setObjectName("link")
-                btn.setCursor(Qt.PointingHandCursor)
-                btn.clicked.connect(self._setup_jira)
-                self.analysis_grid.addWidget(btn, row, 3, Qt.AlignTop)
+                self.analysis_grid.addWidget(
+                    self._link("Set up…", self._setup_jira), row, 3, Qt.AlignTop)
+            elif check.terminal and not check.ok:
+                # Opening Terminal on it, and the command itself for anyone who
+                # would rather read it first or run it somewhere else.
+                self.analysis_grid.addWidget(
+                    self._link(check.terminal,
+                               lambda _=None, c=check: self._in_terminal(c)),
+                    row, 3, Qt.AlignTop)
+                self.analysis_grid.addWidget(
+                    self._link("Copy", lambda _=None, c=check.command: self._copy(c)),
+                    row, 4, Qt.AlignTop)
             elif check.command:
-                btn = QPushButton("Copy command")
-                btn.setObjectName("link")
-                btn.setCursor(Qt.PointingHandCursor)
-                btn.clicked.connect(lambda _, c=check.command: self._copy(c))
-                self.analysis_grid.addWidget(btn, row, 3, Qt.AlignTop)
+                self.analysis_grid.addWidget(
+                    self._link("Copy command",
+                               lambda _=None, c=check.command: self._copy(c)),
+                    row, 3, Qt.AlignTop)
+
+    def _came_back(self, state):
+        if state != Qt.ApplicationActive or not self._await_terminal:
+            return
+        self._await_terminal = False
+        analysis_setup.forget()
+        scripts.invalidate()
+        self.refresh()
+
+    def _link(self, label, on_click):
+        btn = QPushButton(label)
+        btn.setObjectName("link")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.clicked.connect(on_click)
+        return btn
+
+    def _in_terminal(self, check):
+        """Hand the step to Terminal, already running."""
+        from ui import terminal
+        ok, detail = terminal.run(check.command, check.note, shown=check.command)
+        if not ok:
+            QMessageBox.information(
+                self, APP_TITLE,
+                f"Couldn't open Terminal — {detail}\n\nRun this yourself:\n\n"
+                f"{check.command}")
+            return
+        # Press Check again on their behalf when they come back, because they
+        # will have forgotten it exists and the row will look like a lie.
+        self._await_terminal = True
+        self.win.set_busy(False, "Finish in Terminal, then come back here.")
 
     def _files_card(self):
         card = Card("Files on this Mac", "Everything the app remembers is in your home folder.")
