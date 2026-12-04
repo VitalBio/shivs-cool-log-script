@@ -5,6 +5,27 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.3.4
+
+**`glj` now refuses to attach your home folder.**
+
+Pointed at a folder, `glj` packs everything inside it — not only the log files
+it listed a moment earlier. Aimed at your home folder, that put
+`~/.gl_jira_token` and `~/.ssh` into an attachment anyone on the ticket could
+download, and one mistyped argument was all that stood in the way.
+
+It now refuses a folder that is your home folder, the root of the disk, or any
+folder holding your saved Jira credentials or SSH keys — and names the file it
+found. The refusal lands before anything is read, packed or sent, so nothing
+is written to a temporary folder either.
+
+- Run folders attach exactly as before, and so does a single named file, even
+  one in your home folder. One named file is only ever itself.
+- A symlink pointing at your home folder is refused too, rather than counting
+  as a different place.
+- The app itself was never affected — it has only ever passed run folders.
+  This is for the terminal, where the path is typed.
+
 ## v3.3.3
 
 **Setting up Claude Code no longer means copying a command either.**

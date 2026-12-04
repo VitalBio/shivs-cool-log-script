@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.3.3      (one number across all three scripts and the app)
+# VERSION: 3.3.4      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -250,6 +250,42 @@ newest_run() {
   done | sort -r | head -1
 }
 
+# A directory target is tarred whole -- every file under it, not just the .txt
+# files counted a moment ago. Pointed at $HOME that means ~/.gl_jira_token and
+# ~/.ssh inside an attachment anyone on the ticket can download. One mistyped
+# argument should not publish a credential, so the targets that would are
+# refused before anything is read, packed or sent.
+#
+# The check is on paths rather than on contents: cheap, and it cannot be fooled
+# by a tree too big to walk. Both sides are resolved with `pwd -P` so a symlink
+# or /System/Volumes/Data in front of $HOME does not slip past the comparison.
+abs_dir() { ( cd "$1" 2>/dev/null && pwd -P ); }
+
+refuse_sweeping_target() {
+  local t="$1" dir secret sdir root
+  [[ -d "$t" ]] || return 0           # a single file is only ever itself
+  dir="$(abs_dir "$t")" || return 0
+  [[ -n "$dir" ]] || return 0
+
+  for root in "$HOME" /; do
+    root="$(abs_dir "$root")" || root=""
+    [[ -n "$root" && "$dir" == "$root" ]] && die "$(printf \
+      'Refusing to attach all of %s.\n  Everything under it would be packed into the ticket, credentials included.\n  Point glj at a run folder instead, e.g. the one gl just wrote.' "$t")"
+  done
+
+  for secret in "$JIRA_TOKEN_FILE" "$JIRA_CONF" "$HOME/.ssh"; do
+    [[ -e "$secret" ]] || continue
+    sdir="$(abs_dir "$(dirname "$secret")")" || sdir=""
+    [[ -n "$sdir" ]] || continue
+    secret="$sdir/$(basename "$secret")"
+    case "$secret" in
+      "$dir"/*) die "$(printf \
+        'Refusing to attach %s: it holds %s.\n  Packing it would put that file on the ticket for anyone to download.\n  Point glj at a run folder instead.' "$t" "$secret")" ;;
+    esac
+  done
+  return 0
+}
+
 # --- main -------------------------------------------------------------------
 
 [[ $# -ge 1 ]] || usage
@@ -291,6 +327,7 @@ fi
 ASKED="$TARGET"
 TARGET="$(resolve_target "$ASKED")" || die "$(printf "No such file or folder: %s\n  Looked in %s and %s." \
   "$ASKED" "$LOG_ROOT" "$LOG_ROOT/$ARCHIVE_DIR")"
+refuse_sweeping_target "$TARGET"
 
 load_creds
 
