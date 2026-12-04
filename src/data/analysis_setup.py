@@ -316,8 +316,9 @@ def jira_check():
                      "Set up — a ticket can be read and an answer posted.", "", "")
     if scripts.jira_script():
         return Check("jira", "Jira", False, "Not set up on this Mac.",
-                     "Run this in a terminal. It asks for your site, your email "
-                     "and an API token.", "glj --setup")
+                     "Press Set up — it asks for your site, your email and an "
+                     "API token, and checks them against Jira before saving.",
+                     "glj --setup")
     return Check("jira", "Jira", False, "The uploader isn't installed.",
                  "Re-run the installer to get it.", "")
 

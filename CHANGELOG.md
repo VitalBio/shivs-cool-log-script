@@ -5,6 +5,33 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.3.2
+
+**Setting up Jira no longer means opening a terminal.**
+
+Settings → the **Jira** row → **Set up Jira…**. Three fields — your site, your
+email, and an API token that isn't shown as you type it — with a link straight
+to the page that creates the token. It was the one step that dropped you out
+of the app, and the one most likely to be skipped: skip it and attaching to a
+ticket, the ticket cross-check and posting an analysis back all stay quietly
+off, with nothing obviously broken to notice.
+
+- **Nothing is saved unless Jira accepts it.** A mistyped token now leaves a
+  working setup exactly as it was, instead of replacing it and then telling
+  you it failed. `glj --setup` in a terminal checks first too, now.
+- A pasted `https://your-site.atlassian.net/` is read as the site, so you can
+  copy it out of the address bar.
+- Already set up? The row says so and the button reads **Change Jira details…**
+  — your site and email come back filled in, and the token is asked for again
+  rather than shown.
+- `glj --setup` is unchanged otherwise, and still the way to do this on
+  Windows or on a Mac without the app.
+
+The token goes to the uploader on standard input and from there to `curl` the
+same way, so it never appears in an argument list where any process on the
+machine could read it. The uploader is still the only thing that writes the
+credential files.
+
 ## v3.3.1
 
 **Attaching to a ticket now shows the same row of circles a fetch does.**

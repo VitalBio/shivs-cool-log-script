@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.3.1      (one number across all three scripts and the app)
+# VERSION: 3.3.2      (one number across all three scripts and the app)
 # Attach fetched logs to a Jira ticket -- run it as `glj`.
 #
 #   glj --setup                 store your Jira site, email and API token
@@ -66,6 +66,43 @@ USAGE
 
 # --- credentials ------------------------------------------------------------
 
+# Save credentials, but only ones that work.
+#
+# Checking before writing rather than after is the difference between a bad
+# token leaving your working setup alone and a bad token replacing it. The
+# check is a real request, so a typo in the site, the email or the token all
+# come back as themselves rather than as "it didn't attach" an hour later.
+store_credentials() {
+  local site="$1" email="$2" token="$3"
+  site="${site#https://}"; site="${site#http://}"; site="${site%/}"
+  [[ -n "$site"  ]] || die "No Jira site given, nothing saved."
+  [[ -n "$email" ]] || die "No Jira email given, nothing saved."
+  [[ -n "$token" ]] || die "No API token given, nothing saved."
+
+  local limit
+  JIRA_SITE="$site" JIRA_EMAIL="$email" JIRA_TOKEN="$token"
+  limit="$(attachment_limit)" || die "$(printf 'Jira would not accept those details, so nothing was saved.\n  Check the site, the email and that the token has not been revoked.')"
+
+  printf 'JIRA_SITE=%s\nJIRA_EMAIL=%s\n' "$site" "$email" > "$JIRA_CONF"
+  ( umask 077; printf '%s' "$token" > "$JIRA_TOKEN_FILE" )
+  chmod 600 "$JIRA_TOKEN_FILE"
+  printf '  Connected to %s. Attachment limit is %s.\n' "$site" "$(human "$limit")"
+}
+
+# Non-interactive setup, for a front end. Three lines on stdin: site, email,
+# token. Nothing is echoed and nothing lands in an argument list, where every
+# process on the machine could read it. The same files, the same modes and the
+# same check as --setup, so a window and a terminal cannot set this up two
+# different ways.
+save_credentials() {
+  local site email token
+  IFS= read -r site  || true
+  IFS= read -r email || true
+  IFS= read -r token || true
+  store_credentials "$site" "$email" "$token"
+  exit 0
+}
+
 setup() {
   local site email token token2
   echo
@@ -90,17 +127,10 @@ setup() {
   read -rs token2; echo
   [[ "$token" == "$token2" ]] || die "The two tokens didn't match, nothing saved."
 
-  printf 'JIRA_SITE=%s\nJIRA_EMAIL=%s\n' "$site" "$email" > "$JIRA_CONF"
-  ( umask 077; printf '%s' "$token" > "$JIRA_TOKEN_FILE" )
-  chmod 600 "$JIRA_TOKEN_FILE"
-  unset token token2
-
   echo
-  echo "  Saved. Checking it works..."
-  load_creds
-  local limit
-  limit="$(attachment_limit)" || die "Couldn't reach Jira with those details. Re-run glj --setup."
-  printf '  Connected to %s. Attachment limit is %s.\n' "$JIRA_SITE" "$(human "$limit")"
+  echo "  Checking those details before saving anything..."
+  store_credentials "$site" "$email" "$token"
+  unset token token2
   echo "  Try it:  glj PROD-1234"
   exit 0
 }
@@ -224,6 +254,10 @@ newest_run() {
 
 [[ $# -ge 1 ]] || usage
 [[ "$1" == "--setup" ]] && { setup; }
+# Undocumented in --help on purpose: this is how The Lore Keeper's setup dialog
+# saves credentials, not something to type. Typing it would mean pasting a
+# token into a terminal, which --setup already does better.
+[[ "$1" == "--save-credentials" ]] && { save_credentials; }
 [[ "$1" == "-h" || "$1" == "--help" ]] && usage
 
 RAW_TICKET="$1"; shift

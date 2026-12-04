@@ -72,11 +72,32 @@ class SettingsPage(QWidget):
         self.jira_state = small("", MUTED, 12)
         self.jira_state.setWordWrap(True)
         row.addWidget(self.jira_state, 1)
+        self.jira_setup_btn = QPushButton("Set up Jira…")
+        self.jira_setup_btn.clicked.connect(self._setup_jira)
+        row.addWidget(self.jira_setup_btn)
         copy_setup = QPushButton("Copy setup command")
+        copy_setup.setToolTip(f"{SETUP_HINT} — the same thing, in a terminal.")
         copy_setup.clicked.connect(lambda: self._copy(SETUP_HINT))
         row.addWidget(copy_setup)
         card.body.addLayout(row)
         return card
+
+    def _setup_jira(self):
+        """The three details, in the window, rather than a command to go and
+        type somewhere else."""
+        from ui.jira_setup import JiraSetup
+        dialog = JiraSetup(self)
+        dialog.exec_()
+        if not dialog.saved:
+            return
+        # The ticket boxes on Fetch and the Attach button on History are drawn
+        # from jira_ready(), which was false when those pages were last built.
+        scripts.invalidate()
+        analysis_setup.forget()
+        self.refresh()
+        for page in self.win.pages.values():
+            if page is not self:
+                page.refresh()
 
     def _analysis_card(self):
         card = Card("Analysis",
@@ -200,7 +221,13 @@ class SettingsPage(QWidget):
             body.setWordWrap(True)
             self.analysis_grid.addWidget(body, row, 2)
             self.analysis_grid.setColumnStretch(2, 1)
-            if check.command:
+            if check.key == "jira" and not check.ok and scripts.jira_script():
+                btn = QPushButton("Set up…")
+                btn.setObjectName("link")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(self._setup_jira)
+                self.analysis_grid.addWidget(btn, row, 3, Qt.AlignTop)
+            elif check.command:
                 btn = QPushButton("Copy command")
                 btn.setObjectName("link")
                 btn.setCursor(Qt.PointingHandCursor)
@@ -305,15 +332,18 @@ class SettingsPage(QWidget):
             rows.append((f"{label_for[name]}   {note}", path_for[name]))
         self._rows(self.script_grid, rows, show_missing=True)
 
-        if scripts.jira_ready():
+        ready, installed = scripts.jira_ready(), bool(scripts.jira_script())
+        if ready:
             self.jira_state.setText("Jira is set up — the Fetch page can attach a run to a "
                                     "ticket, and History can attach an older one.")
-        elif scripts.jira_script():
-            self.jira_state.setText(f"Jira isn't set up yet. Run  {SETUP_HINT}  in a terminal: "
-                                    f"it asks for your site, your email and an API token, and "
-                                    f"writes them to a file only you can read.")
+        elif installed:
+            self.jira_state.setText("Jira isn't set up yet. It takes your site, your email "
+                                    "and an API token, which are checked against Jira and "
+                                    "then written to a file only you can read.")
         else:
             self.jira_state.setText("The Jira uploader isn't installed, so the ticket boxes stay hidden.")
+        self.jira_setup_btn.setText("Change Jira details…" if ready else "Set up Jira…")
+        self.jira_setup_btn.setEnabled(installed)
 
         self._check_rows()
         self.analysis_note.setText(analysis_setup.summary(self.win.cfg))

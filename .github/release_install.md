@@ -52,15 +52,12 @@ git clone git@github.com:VitalBio/device-sw.git ~/device-sw
 **Jira**, which attaches logs to a ticket and lets an analysis read one and
 post back. Create an API token at
 [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens),
-then:
+then press **Set up Jira…** on the Jira row in Settings and give it your site,
+your email and the token.
 
-```
-glj --setup
-```
-
-It asks for your Jira site, your Jira email and the token. The token isn't
-shown as you type, is saved readable only by you, and never goes on a command
-line.
+The token isn't shown as you type, is saved readable only by you, and never
+goes on a command line. Nothing is saved unless Jira accepts it. If you'd
+rather do it in a terminal, `glj --setup` is the same thing.
 
 ## Update
 

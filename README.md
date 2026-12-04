@@ -292,15 +292,14 @@ folder. The clone is only ever **read** — never checked out, never written to 
 so whatever branch you have open stays exactly where it is. A build that was
 never pushed cannot be resolved, and the report says so rather than guessing.
 
-**3. Jira**, once, in a terminal:
+**3. Jira**, once. Press **Set up…** on the Jira row in Settings: it asks for
+your Jira site, your Jira email and an API token, checks them against Jira,
+and only saves them if Jira accepts. The same credentials that attach logs to
+a ticket are what let the analysis read one and post back to it.
 
-```bash
-glj --setup
-```
-
-It asks for your Jira site, your Jira email, and an API token — full detail
-under [One-time setup](#one-time-setup) below. The same credentials that attach
-logs to a ticket are what let the analysis read one and post back to it.
+Prefer a terminal, or setting up a Mac without opening the app? `glj --setup`
+does exactly the same thing — full detail under
+[One-time setup](#one-time-setup) below.
 
 ### Live
 
@@ -483,19 +482,26 @@ between "too big for Jira" and "fine". It tells you when it does this.
 
 ### One-time setup
 
-You need a Jira API token. Create one at
-[id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens),
-then:
+Either way, you need a Jira API token first. Create one at
+[id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens).
+
+**In The Lore Keeper:** Settings → the Jira row → **Set up Jira…**. Three
+fields, and the token is not shown as you type it.
+
+**In a terminal**, which is the same thing and works on Windows too:
 
 ```bash
 glj --setup
 ```
 
-It asks for your Jira site, your Jira email, and the token. The token is not
-shown as you type and is written to `~/.gl_jira_token`, readable only by you.
-It is never passed on a command line, where anyone running `ps` could see it.
-Setup finishes by connecting to Jira so you find out immediately if something
-is wrong.
+Both ask for your Jira site, your Jira email and the token, and both end by
+connecting to Jira. **Nothing is saved unless Jira accepts it** — a mistyped
+token leaves a working setup exactly as it was, rather than replacing it with
+one that doesn't work.
+
+The token is written to `~/.gl_jira_token`, readable only by you, and is never
+passed on a command line where anyone running `ps` could see it — not by the
+script, and not by the window, which hands it to the script on standard input.
 
 `jq` is required. `brew install jq` on Mac, `winget install jqlang.jq` on Windows.
 
