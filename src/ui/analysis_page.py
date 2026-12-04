@@ -13,6 +13,7 @@ next to Open folder after a fetch. Both land here with the run already chosen.
 """
 
 import os
+import time
 
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QFont
@@ -20,10 +21,12 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
 from app_info import APP_TITLE, APP_VERSION
-from data import analysis_setup, config, reason, source, triage
+from data import analysis_setup, config, history, jira_logs
+from data import reason, source, triage, worktree
 from data import ticket as jira
 from data.triage import _clock
 from ui import report
+from ui import common
 from ui.common import Card, host_label
 from ui.theme import BORDER, INK, MUTED, SUBTLE
 from ui.widgets import PageHeader
@@ -59,6 +62,72 @@ class Result:
 class _Signals(QObject):
     done     = pyqtSignal(int, object)              # token, Result
     progress = pyqtSignal(int, int, int, int, str)  # token, lines, i, n, name
+
+
+class _CheckoutSignals(QObject):
+    done = pyqtSignal(str, str)          # path, detail
+
+
+class CheckoutJob(QRunnable):
+    """Put the build on disk, off the UI thread.
+
+    Usually half a second, because the objects are already in the clone and a
+    worktree is only a checkout. It is on the pool anyway for the case that is
+    not: a build newer than the last fetch needs the network, and a window
+    that stops answering for three minutes looks broken rather than busy.
+    """
+
+    def __init__(self, repo, version, commit):
+        super().__init__()
+        self.repo, self.version, self.commit = repo, version, commit
+        self.signals = _CheckoutSignals()
+
+    @pyqtSlot()
+    def run(self):
+        try:
+            path, detail = worktree.ensure(self.repo, self.version, self.commit)
+            if not path and not analysis_setup.has_commit(self.repo, self.commit):
+                got, why = analysis_setup.fetch_commit(self.repo, self.commit)
+                if got:
+                    path, detail = worktree.ensure(self.repo, self.version,
+                                                   self.commit)
+                else:
+                    detail = f"{detail} The fetch did not help: {why}."
+        except Exception as exc:                     # never kill the pool
+            path, detail = "", f"{type(exc).__name__}: {exc}"
+        self.signals.done.emit(path, detail)
+
+
+class _CollectSignals(QObject):
+    step = pyqtSignal(str)
+    done = pyqtSignal(str, str)          # run_path, detail
+
+
+class CollectJob(QRunnable):
+    """Pull a ticket's attachments down and unpack them, off the UI thread.
+
+    Always off it: this is a network download of files someone else uploaded,
+    and some of them are hundreds of megabytes.
+    """
+
+    def __init__(self, key):
+        super().__init__()
+        self.key = key
+        self.signals = _CollectSignals()
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    @pyqtSlot()
+    def run(self):
+        try:
+            run, detail = jira_logs.collect(
+                self.key, on_step=self.signals.step.emit,
+                should_stop=lambda: self._stop)
+        except Exception as exc:                     # never kill the pool
+            run, detail = "", f"{type(exc).__name__}: {exc}"
+        self.signals.done.emit(run, detail)
 
 
 class TriageJob(QRunnable):
@@ -171,6 +240,9 @@ class AnalysisPage(QWidget):
         self.win = win
         self.run = None
         self.pack = None
+        self._checking_out = False
+        self._collecting = False
+        self._collect_job = None
         self.sources = {}          # where: Location, when device-sw is on
         self.issue = None          # a ticket.Ticket, when one was asked for
         self.issue_error = ""
@@ -253,6 +325,9 @@ class AnalysisPage(QWidget):
         self.pick_btn = QPushButton("Choose in History")
         self.pick_btn.clicked.connect(lambda: self.win.show_page("history"))
         row.addWidget(self.pick_btn)
+        self.from_ticket_btn = QPushButton("Get the logs from the ticket")
+        self.from_ticket_btn.clicked.connect(self._from_ticket)
+        row.addWidget(self.from_ticket_btn)
         row.addStretch(1)
         card.body.addLayout(row)
         return card
@@ -305,6 +380,9 @@ class AnalysisPage(QWidget):
         self.save_btn = QPushButton("Save next to the logs")
         self.save_btn.clicked.connect(self._save)
         row.addWidget(self.save_btn)
+        self.build_btn = QPushButton("Open the build")
+        self.build_btn.clicked.connect(self._open_build)
+        row.addWidget(self.build_btn)
         row.addStretch(1)
         card.body.addLayout(row)
         self.result_card = card
@@ -331,6 +409,16 @@ class AnalysisPage(QWidget):
                                   else "Show the evidence")
         self.copy_btn.setEnabled(has_pack)
         self.save_btn.setEnabled(has_pack and has_run)
+        self._set_build_enabled()
+        ready = jira.ready() and not self._collecting and not self._busy
+        self.from_ticket_btn.setEnabled(ready)
+        self.from_ticket_btn.setText("Reading the ticket…" if self._collecting
+                                     else "Get the logs from the ticket")
+        self.from_ticket_btn.setToolTip(
+            "Download everything attached to the ticket above, unpack it and "
+            "read it — for a run somebody else fetched."
+            if jira.ready() else
+            "Set up Jira in Settings to read logs off a ticket.")
         can_post = (self.issue is not None and self.verdict is not None
                     and self.verdict.ok and not self._posting)
         self.post_btn.setEnabled(can_post)
@@ -568,6 +656,110 @@ class AnalysisPage(QWidget):
         path = analysis_setup.device_sw_path(cfg)
         ok, _ = analysis_setup.device_sw_state(path)
         return path if ok else ""
+
+    # -- logs off a ticket ---------------------------------------------------
+
+    def _from_ticket(self):
+        key = jira.key_from(self.ticket.text().strip())
+        if not key:
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.warning(self, APP_TITLE,
+                                "Put a ticket key in the Ticket box first — "
+                                "V1P-6049, or a pasted link to it.")
+            return
+        self._collecting = True
+        self._set_enabled()
+        self.note.setText(f"Reading {key}…")
+        job = CollectJob(key)
+        job.signals.step.connect(self.note.setText)
+        job.signals.done.connect(lambda run, detail, k=key:
+                                 self._collected(k, run, detail))
+        self._collect_job = job
+        QThreadPool.globalInstance().start(job)
+
+    def _collected(self, key, run_path, detail):
+        self._collecting = False
+        self._collect_job = None
+        self._set_enabled()
+        if not run_path:
+            self.note.setText("")
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.warning(self, APP_TITLE, detail or
+                                f"Nothing could be read from {key}.")
+            return
+        # A run like any other from here on, so everything downstream -- the
+        # evidence pack, the source lookup, Save next to the logs -- behaves
+        # exactly as it does for a run fetched off a device.
+        run = history.Run({"run_dir": run_path, "host": key,
+                           "source": "jira", "ticket": key,
+                           "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        self.set_run(run, start=True)
+        if detail:
+            self.note.setText(f"Some attachments were skipped — {detail}")
+
+    # -- the build ----------------------------------------------------------
+
+    def _build_of(self):
+        """(version, commit) when the run names exactly one build, else ("","").
+
+        Exactly one on purpose. A run whose components disagree about the
+        build has no single answer to "open the code this came from", and
+        picking one of them would be a guess presented as a fact -- the pack
+        already flags that disagreement as something to look at.
+        """
+        if self.pack is None:
+            return "", ""
+        versions = self.pack.versions()
+        if len(versions) != 1:
+            return "", ""
+        (version, commit), _ = next(iter(versions.items()))
+        return version or "", commit or ""
+
+    def _set_build_enabled(self):
+        version, _ = self._build_of()
+        repo = self._repo()
+        ready = bool(repo and version and not self._checking_out)
+        self.build_btn.setEnabled(ready)
+        self.build_btn.setText("Checking out…" if self._checking_out
+                               else "Open the build")
+        if not repo:
+            self.build_btn.setToolTip(
+                "Turn on device-sw in Settings to open the code a run was "
+                "built from.")
+        elif not version:
+            self.build_btn.setToolTip(
+                "These logs name no single build, so there is no one version "
+                "to open." if self.pack is not None else
+                "Read a run first.")
+        else:
+            self.build_btn.setToolTip(
+                f"Check out {version} in a folder of its own and show it in "
+                "the Finder. Your own clone is not touched — not its branch, "
+                "not anything uncommitted.")
+
+    def _open_build(self):
+        version, commit = self._build_of()
+        repo = self._repo()
+        if not (repo and version):
+            return
+        self._checking_out = True
+        self._set_build_enabled()
+        self.note.setText(f"Checking out {version}…")
+        job = CheckoutJob(repo, version, commit)
+        job.signals.done.connect(self._build_ready)
+        QThreadPool.globalInstance().start(job)
+
+    def _build_ready(self, path, detail):
+        self._checking_out = False
+        self._set_build_enabled()
+        if path:
+            self.note.setText(f"{os.path.basename(path)} — {detail}")
+            common.reveal(path)
+            return
+        self.note.setText("")
+        from PyQt5.QtWidgets import QMessageBox
+        QMessageBox.warning(self, APP_TITLE, detail or
+                            "That build could not be checked out.")
 
     def _with_context(self, pack, evidence=None):
         """What goes on screen: the finding, then enough context to place it.

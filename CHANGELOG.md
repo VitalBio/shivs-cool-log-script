@@ -5,6 +5,54 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.4.0
+
+**Posting an analysis to a ticket works. It never did before.**
+
+Every attempt came back as *Jira answered 400.* and nothing else. The cause
+was in the line this app puts at the end of every comment it posts: a quoted
+value inside italics produced formatting Jira refuses outright, and Jira
+refuses a comment whole, so the whole analysis went with it. It was not an
+unlucky comment — no post could ever have succeeded.
+
+- Jira's own explanation now reaches you. "Jira answered 400." is replaced by
+  what Jira actually said was wrong.
+- A comment that Jira would refuse is now caught here first, naming the rule
+  it breaks, instead of being sent and losing the analysis.
+- A quoted link — `[`the run`](…)` — no longer shows its backticks.
+
+**Open the code a run was built from, without disturbing your clone.**
+
+**Open the build** on the Analysis page takes the build in the logs —
+`4.20.12-e3c0ce2` — finds the tag that names it, and checks it out in a
+folder of its own, then shows you that folder in the Finder.
+
+- Your own device-sw clone is not touched. Not its branch, not its HEAD, not
+  anything you have uncommitted. It is a `git worktree`, so the checkout is a
+  separate folder sharing the one object database.
+- When a tag named for the version points somewhere other than the commit in
+  the logs, the commit wins and the button says so. A tag is a label somebody
+  moved; the hash in the log is evidence of what ran.
+- A run whose components disagree about the build has no single answer, so
+  the button stays off rather than guessing.
+- The three most recent checkouts are kept; older ones are cleared away.
+
+**Analyse a run you never fetched.**
+
+**Get the logs from the ticket** downloads everything attached to the ticket
+in the box above, unpacks it, and reads it — for when somebody else pulled
+the logs, attached them and went home, and all you have is the key.
+
+- Archives are opened the careful way. An entry that would write outside the
+  folder is refused rather than tidied up, symlinks are never written, and an
+  archive that would fill the disk is stopped. These are files a stranger
+  uploaded, and this is the one place the app takes bytes from outside.
+- One attachment that will not download no longer stops the rest, and what
+  was skipped is named.
+- Everything lands in `~/LOGS_FROM_JIRA/<TICKET>/`, shaped like any other run,
+  so the evidence pack, the source lookup and **Save next to the logs** all
+  behave exactly as they do for a run off a device.
+
 ## v3.3.4
 
 **`glj` now refuses to attach your home folder.**

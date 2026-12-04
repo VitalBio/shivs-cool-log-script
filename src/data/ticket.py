@@ -442,11 +442,92 @@ def _curl(url, args=(), timeout=60):
     if code == "404":
         return False, None, "No such ticket, or no permission to see it."
     if not code.startswith("2"):
-        return False, None, f"Jira answered {code or '(nothing)'}."
+        return False, None, _why(code, body)
     try:
         return True, json.loads(body), ""
     except ValueError:
         return False, None, "Jira's answer could not be read as JSON."
+
+
+def attachments(key):
+    """What is attached to a ticket. ([{...}], detail).
+
+    Deliberately its own call rather than another field on `fetch`: reading a
+    ticket to cross-check a finding is the common case and wants nothing to do
+    with a list of files, while downloading the logs wants nothing else.
+    """
+    asked, key = (key or "").strip(), key_from(key)
+    if not key:
+        return [], f"`{asked[:60]}` doesn't look like a ticket key."
+    ok, data, detail = _curl(f"issue/{key}?fields=attachment")
+    if not ok:
+        return [], detail
+    out = []
+    for item in ((data or {}).get("fields") or {}).get("attachment") or []:
+        out.append({
+            "id": str(item.get("id") or ""),
+            "filename": item.get("filename") or "",
+            "size": int(item.get("size") or 0),
+            "created": (item.get("created") or "")[:10],
+            "mime": item.get("mimeType") or "",
+            "author": ((item.get("author") or {}).get("displayName") or ""),
+        })
+    out.sort(key=lambda a: a["created"], reverse=True)
+    return out, ""
+
+
+def download_attachment(attachment_id, dest, timeout=300):
+    """One attachment, straight to a file. (ok, detail).
+
+    `-o` rather than stdout: these are log archives and some are hundreds of
+    megabytes, which is not something to carry through a pipe and a Python
+    string. Redirects are followed because Jira answers with one.
+    """
+    site, email = conf()
+    token = _token()
+    if not (site and email and token):
+        return False, "Jira isn't set up."
+    argv = ["curl", "-sS", "-L", "-K", "-", "--max-time", str(timeout),
+            "-w", "\n%{http_code}", "-o", dest,
+            f"https://{site}/{API}/attachment/content/{attachment_id}"]
+    try:
+        done = subprocess.run(argv, input=f'user = "{email}:{token}"\n',
+                              capture_output=True, text=True,
+                              timeout=timeout + 30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Could not reach {site}: {exc}"
+    code = (done.stdout or "").strip().rpartition("\n")[2].strip()
+    if done.returncode != 0:
+        return False, (done.stderr or "curl failed").strip().splitlines()[0][:160]
+    if not code.startswith("2"):
+        return False, f"Jira answered {code or '(nothing)'} for that attachment."
+    return True, ""
+
+
+def _why(code, body):
+    """A failure the reader can act on, rather than a number.
+
+    Jira always says what was wrong in the response body and this used to
+    throw it away, so a refused comment arrived as "Jira answered 400." and
+    nothing else -- which names neither the cause nor anything to try. The
+    body is the only place the reason exists, so it goes in the message.
+    """
+    said = []
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict):
+        said += [str(m) for m in (answer.get("errorMessages") or []) if m]
+        said += [f"{name}: {text}"
+                 for name, text in (answer.get("errors") or {}).items()]
+    detail = "; ".join(said).strip()
+    if not detail:
+        # Not JSON, or JSON with nothing in it. A trimmed first line still
+        # beats a bare status code.
+        detail = " ".join((body or "").split())[:200]
+    head = f"Jira answered {code or '(nothing)'}"
+    return f"{head}: {detail}" if detail else f"{head}."
 
 
 def fetch(key):
@@ -794,7 +875,16 @@ def post_comment(key, markdown, allow_duplicate=False):
         if duplicate:
             return False, f"Not posted — {detail}."
 
-    body = json.dumps({"body": adf.document(markdown)})
+    document = adf.document(markdown)
+    broken = adf.problems(document)
+    if broken:
+        # Catching this here rather than letting Jira catch it is the whole
+        # point: Jira refuses the comment whole and answers 400 without
+        # saying which node was wrong, so the analysis is lost and there is
+        # nothing to go on. These messages name the rule.
+        return False, ("The comment would be refused by Jira: "
+                       + " ".join(broken[:3]))
+    body = json.dumps({"body": document})
     handle = None
     try:
         import tempfile

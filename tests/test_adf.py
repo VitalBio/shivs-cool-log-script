@@ -223,5 +223,104 @@ class Guards(unittest.TestCase):
             self.assertTrue(adf.document(text)["content"], repr(text))
 
 
+class JiraWillAccept(unittest.TestCase):
+    """The rules Jira enforces, checked on this side.
+
+    These exist because of a real failure: the first analysis ever posted came
+    back as "Jira answered 400." and nothing else. The cause was a text node
+    carrying `code` and `em` at once -- illegal in ADF -- produced by the
+    provenance line that every posted comment ends with. So it was not an
+    unlucky document; no post could ever have succeeded.
+    """
+
+    def marks_on(self, text):
+        return [[m["type"] for m in n.get("marks") or []]
+                for n in adf.inline(text)]
+
+    def test_a_quote_inside_italics_does_not_carry_both_marks(self):
+        """The exact shape of the line that broke it."""
+        seen = self.marks_on("_Written by Claude from `proto-0028`._")
+        self.assertIn(["code"], seen)
+        for marks in seen:
+            self.assertFalse("code" in marks and "em" in marks, marks)
+
+    def test_a_quote_inside_bold_does_not_carry_both_marks(self):
+        for marks in self.marks_on("**Root cause: `GantryError` on M2.**"):
+            if "code" in marks:
+                self.assertEqual(marks, ["code"])
+
+    def test_the_code_mark_is_kept_and_the_emphasis_dropped(self):
+        """Which way round matters. The code mark says these characters are
+        quoted verbatim from a log; the italics are decoration."""
+        nodes = adf.inline("_see `write after close` here_")
+        quoted = [n for n in nodes if n["text"] == "write after close"]
+        self.assertEqual(len(quoted), 1)
+        self.assertEqual([m["type"] for m in quoted[0]["marks"]], ["code"])
+
+    def test_a_linked_quote_keeps_both_marks(self):
+        """`link` is not in the exclusion list on purpose: Jira allows a
+        quoted link, and the backticks used to survive into the text."""
+        nodes = adf.inline("[`the run`](http://jetson-21:8008/x)")
+        self.assertEqual(nodes[0]["text"], "the run")
+        self.assertEqual(sorted(m["type"] for m in nodes[0]["marks"]),
+                         ["code", "link"])
+
+    def test_a_url_inside_link_text_is_not_marked_twice(self):
+        """Two link marks on one node is not a document Jira accepts."""
+        for node in adf.inline("[see http://a.b/c here](http://x.y/z)"):
+            links = [m for m in node.get("marks") or [] if m["type"] == "link"]
+            self.assertLessEqual(len(links), 1, node)
+        self.assertEqual(adf.problems(adf.document(
+            "[see http://a.b/c here](http://x.y/z)")), [])
+
+    # -- the checker itself --------------------------------------------------
+
+    def test_a_real_comment_passes(self):
+        self.assertEqual(adf.problems(adf.document(NothingIsLost.REAL)), [])
+
+    def test_the_bug_that_caused_the_400_is_caught(self):
+        """A hand-built document, so this keeps failing even if the parser
+        stops producing it. The checker is the backstop, not the parser."""
+        doc = {"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "x", "marks": [
+                    {"type": "em"}, {"type": "code"}]}]}]}
+        found = adf.problems(doc)
+        self.assertTrue(found)
+        self.assertIn("code mark", found[0])
+        self.assertIn("em", found[0])
+
+    def test_an_empty_text_node_is_caught(self):
+        doc = {"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": ""}]}]}
+        self.assertTrue(adf.problems(doc))
+
+    def test_a_heading_inside_a_blockquote_is_caught(self):
+        doc = {"type": "doc", "version": 1, "content": [
+            {"type": "blockquote", "content": [
+                {"type": "heading", "attrs": {"level": 2},
+                 "content": [{"type": "text", "text": "no"}]}]}]}
+        self.assertTrue(adf.problems(doc))
+
+    def test_a_list_item_that_does_not_start_with_a_paragraph_is_caught(self):
+        doc = {"type": "doc", "version": 1, "content": [
+            {"type": "bulletList", "content": [
+                {"type": "listItem", "content": [
+                    {"type": "codeBlock",
+                     "content": [{"type": "text", "text": "x"}]}]}]}]}
+        self.assertTrue(adf.problems(doc))
+
+    def test_a_relative_link_is_caught(self):
+        doc = {"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "x", "marks": [
+                    {"type": "link", "attrs": {"href": "/browse/PROD-1"}}]}]}]}
+        self.assertTrue(adf.problems(doc))
+
+    def test_rubbish_is_reported_rather_than_raising(self):
+        for doc in (None, {}, {"type": "doc"}, {"type": "paragraph"}):
+            self.assertTrue(adf.problems(doc), repr(doc))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

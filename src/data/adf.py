@@ -45,6 +45,17 @@ URL_RE = re.compile(r"(?<![(<\w])(https?://[^\s)<>\]]+)")
 
 MAX_COMMENT = 32000          # Jira rejects very large bodies
 
+# Marks the `code` mark may not share a text node with. This is Jira's rule,
+# not a preference: a node carrying both `code` and `em` is refused by the
+# comment API with a bare HTTP 400, and the whole comment goes with it.
+#
+# It is reachable from ordinary markdown. `_text with `a quote` inside_` nests
+# a code span inside an emphasis span, which is exactly what the provenance
+# line on every posted analysis looks like -- so this was not an edge case,
+# it was every post. `link` is absent from the list deliberately: a linked
+# code span is allowed, and is how a quoted URL should render.
+CODE_EXCLUDES = ("em", "strong", "strike", "subsup", "textColor", "underline")
+
 
 def document(markdown):
     """A full ADF doc, ready to be a comment body."""
@@ -236,17 +247,44 @@ def _scan(text, marks):
         if kind == "code":
             # No recursion: the point of a code mark is that its contents are
             # literal.
-            out.append(_text(found.group(1), (marks or []) + [{"type": "code"}]))
+            out.append(_text(found.group(1), _code_marks(marks)))
         elif kind in ("strong", "em"):
             out.extend(_scan(found.group(1), (marks or []) + [{"type": kind}]))
         elif kind == "link":
-            out.append(_text(found.group(1),
-                             (marks or []) + [_link(found.group(2))]))
+            # Recursed, so `[`the run`](url)` is a quoted link rather than a
+            # link whose text happens to contain two backticks. A code mark
+            # may legally sit under a link; it may not sit under emphasis,
+            # which is what _code_marks is for.
+            out.extend(_scan(found.group(1), _linked(marks, found.group(2))))
         else:
             url = found.group(1)
-            out.append(_text(url, (marks or []) + [_link(url)]))
+            out.append(_text(url, _linked(marks, url)))
         text = text[found.end():]
     return [node for node in out if node["text"]]
+
+
+def _linked(marks, href):
+    """Add a link mark, unless this text is already inside one.
+
+    A URL written inside the text of a link would otherwise mark it twice,
+    and a text node with two link marks is not a document Jira accepts.
+    """
+    marks = list(marks or [])
+    if any(m.get("type") == "link" for m in marks):
+        return marks
+    return marks + [_link(href)]
+
+
+def _code_marks(marks):
+    """`code`, plus whatever it is allowed to keep company with.
+
+    Dropping the outer emphasis rather than dropping the code mark is the
+    right way round: the code mark is the one carrying meaning -- it says the
+    characters are quoted verbatim from a log -- while the italics around a
+    whole sentence are decoration that the reader loses nothing by.
+    """
+    kept = [m for m in (marks or []) if m.get("type") not in CODE_EXCLUDES]
+    return kept + [{"type": "code"}]
 
 
 def _link(href):
@@ -264,3 +302,86 @@ def plain(node):
 
 def too_long(markdown):
     return len(markdown or "") > MAX_COMMENT
+
+
+# ---------------------------------------------------------------------------
+# Checking a document before it is sent
+#
+# Jira answers an invalid comment body with a bare `400` and no explanation
+# worth reading, which is a miserable thing to debug from the outside: the
+# comment is refused whole, so one bad text node loses the entire analysis and
+# the message names neither the node nor the rule. The first real post this
+# app ever made failed exactly that way.
+#
+# So the rules Jira enforces are written down here and checked on this side,
+# where a violation can name the node and the rule that it breaks. This is not
+# the full ADF schema -- it is the handful of constraints a document built
+# from markdown can actually run into.
+
+BLOCKQUOTE_ALLOWS = ("paragraph", "bulletList", "orderedList", "codeBlock")
+LIST_ITEM_ALLOWS = ("paragraph", "bulletList", "orderedList", "codeBlock")
+
+
+def problems(doc):
+    """Every rule this document breaks, as readable sentences."""
+    found = []
+    if not isinstance(doc, dict) or doc.get("type") != "doc":
+        return ["The document is not an ADF doc node."]
+    if doc.get("version") != 1:
+        found.append("The doc node is missing `version: 1`.")
+    if not doc.get("content"):
+        found.append("The doc node has no content.")
+    for node in doc.get("content") or []:
+        _check(node, found)
+    return found
+
+
+def _check(node, found, inside=""):
+    if not isinstance(node, dict):
+        found.append(f"A {inside or 'doc'} holds something that is not a node.")
+        return
+    kind = node.get("type")
+
+    if kind == "text":
+        text = node.get("text")
+        if not text:
+            found.append("A text node has no text; Jira rejects an empty one.")
+        marks = [m.get("type") for m in node.get("marks") or []]
+        clash = [m for m in marks if m in CODE_EXCLUDES]
+        if "code" in marks and clash:
+            found.append(
+                f"`{(text or '')[:40]}` carries the code mark together with "
+                f"{', '.join(clash)}, which Jira refuses.")
+        for mark in node.get("marks") or []:
+            if mark.get("type") == "link":
+                href = (mark.get("attrs") or {}).get("href") or ""
+                if not href.startswith(("http://", "https://")):
+                    found.append(f"A link mark has a href Jira will not take: "
+                                 f"`{href[:60]}`.")
+        return
+
+    if kind == "heading":
+        level = (node.get("attrs") or {}).get("level")
+        if not isinstance(level, int) or not 1 <= level <= 6:
+            found.append(f"A heading has level {level!r}; Jira allows 1 to 6.")
+
+    if kind == "blockquote":
+        for child in node.get("content") or []:
+            if isinstance(child, dict) and child.get("type") not in BLOCKQUOTE_ALLOWS:
+                found.append(f"A blockquote holds a {child.get('type')}, which "
+                             "Jira does not allow inside one.")
+
+    if kind == "listItem":
+        children = node.get("content") or []
+        if not children:
+            found.append("A list item is empty.")
+        elif isinstance(children[0], dict) and children[0].get("type") != "paragraph":
+            found.append(f"A list item starts with a {children[0].get('type')}; "
+                         "Jira wants a paragraph first.")
+        for child in children:
+            if isinstance(child, dict) and child.get("type") not in LIST_ITEM_ALLOWS:
+                found.append(f"A list item holds a {child.get('type')}, which "
+                             "Jira does not allow inside one.")
+
+    for child in node.get("content") or []:
+        _check(child, found, kind)
