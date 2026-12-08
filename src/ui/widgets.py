@@ -9,17 +9,18 @@ from datetime import datetime, timedelta
 from PyQt5.QtWidgets import (
     QButtonGroup, QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
     QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
-from PyQt5.QtCore import QDateTime, QPointF, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QDateTime, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import (
-    QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPen, QPixmap,
-    QTextBlockFormat, QTextCharFormat, QTextCursor)
+    QBrush, QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen,
+    QPixmap, QTextBlockFormat, QTextCharFormat, QTextCursor, QTransform)
 
 from app_info import APP_TITLE, APP_VERSION
 from data import history
 from ui.common import Card, small
 from ui.theme import (
     ACCENT, ACCENT_SOFT, BORDER, CONSOLE_ERROR_BG, CONSOLE_ERROR_FG, CONSOLE_FG,
-    CONSOLE_WARN_BG, CONSOLE_WARN_FG, INK, MUTED, RED, SIDEBAR_MUTED, SUBTLE)
+    CONSOLE_WARN_BG, CONSOLE_WARN_FG, INK, MUTED, RED, SIDEBAR_MUTED,
+    SIDEBAR_TEXT, SUBTLE)
 
 
 def asset(name):
@@ -35,9 +36,97 @@ def asset(name):
 
 # ── sidebar ───────────────────────────────────────────────────────────────────
 
-NAV = [("fetch", "▼", "Fetch"), ("history", "≡", "History"),
+# Fetch is a puppy, and the only drawn icon in the sidebar rather than a typed
+# character. The triangle that used to be here read as a disclosure arrow --
+# people waited for a menu to drop, none came, and they concluded the app was
+# broken rather than that the icon was wrong. A hand fixed that but only as
+# colour emoji: every monochrome hand in the dingbat block renders tiny and
+# faint at this size, and there is no dog in it at all. So this one is a path,
+# which costs a few lines and buys a glyph matching its neighbours in weight
+# and colour that sharpens on a Retina screen like the rest of them.
+PUPPY = object()           # not a character: see _puppy_path
+
+NAV = [("fetch", PUPPY, "Fetch"), ("history", "≡", "History"),
        ("analysis", "◈", "Analysis"), ("live", "◉", "Live"),
        ("commands", "⌘", "Commands")]
+
+
+def _puppy_path():
+    """A puppy's head in a 100x100 box: ears, head and muzzle fused into one
+    silhouette, with the eyes and nose punched out of it.
+
+    Holes rather than painted-on features, because the nav button's background
+    changes when it is the current page -- eyes drawn in the old background
+    colour would turn into two blobs the moment it did.
+
+    The muzzle is wide on purpose. A narrow one pokes below the head and
+    leaves a notch either side of the chin, which at this size reads as a
+    chipped icon rather than as a snout.
+
+    The head is taller than it is wide so a crown shows above the ears, and
+    the ears stop level with the chin rather than below it. Both of those
+    came from looking at the thing at 18px rather than at 90: ears level
+    with a round head fuse into one blob, and ears hanging past the chin
+    become two legs with a gap between them -- a game controller, which is
+    the one reading a nav icon cannot afford.
+    """
+    head = QPainterPath()
+    head.addEllipse(QRectF(28, 20, 44, 54))
+
+    ear = QPainterPath()
+    ear.addEllipse(QRectF(-13, -24, 26, 48))
+    left = ear * QTransform().translate(25, 60).rotate(8)
+    right = ear * QTransform().translate(75, 60).rotate(-8)
+
+    muzzle = QPainterPath()
+    muzzle.addEllipse(QRectF(33, 54, 34, 26))
+
+    face = QPainterPath()
+    face.addEllipse(QRectF(37, 40, 9, 10))         # left eye
+    face.addEllipse(QRectF(54, 40, 9, 10))         # right eye
+    face.addEllipse(QRectF(45, 64, 10, 8))         # nose
+
+    return head.united(left).united(right).united(muzzle).subtracted(face)
+
+
+def puppy_pixmap(size=18, color="#FFFFFF", ratio=2.0):
+    """The puppy at `size` points, drawn at `ratio` device pixels per point.
+
+    The path is fitted to the box rather than drawn at its nominal
+    coordinates: ears and muzzle put its real extent somewhere around
+    12..88 by 26..86, and the leftover margin is most of what you would
+    see at 18px. Fit it, and the icon is the size it claims to be.
+    """
+    pixels = int(round(size * ratio))
+    pm = QPixmap(pixels, pixels)
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.transparent)
+
+    path = _puppy_path()
+    bounds = path.boundingRect()
+    span = max(bounds.width(), bounds.height()) or 1.0
+    # A painter on a high-DPI pixmap works in logical points, not device
+    # pixels -- scaling by `pixels` here drew it at twice the size and
+    # clipped everything but one ear.
+    fit = (size - 1.0) / span
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.translate((size - bounds.width() * fit) / 2.0,
+                      (size - bounds.height() * fit) / 2.0)
+    painter.scale(fit, fit)
+    painter.translate(-bounds.x(), -bounds.y())
+    painter.fillPath(path, QColor(color))
+    painter.end()
+    return pm
+
+
+def puppy_icon(size=18):
+    """Two pixmaps, so the icon follows the button the way the label does:
+    muted while the page is not the current one, white once it is."""
+    icon = QIcon()
+    icon.addPixmap(puppy_pixmap(size, SIDEBAR_TEXT), QIcon.Normal, QIcon.Off)
+    icon.addPixmap(puppy_pixmap(size, "#FFFFFF"), QIcon.Normal, QIcon.On)
+    return icon
 
 
 class Sidebar(QFrame):
@@ -108,7 +197,12 @@ class Sidebar(QFrame):
         root.addWidget(ver)
 
     def _nav_button(self, key, glyph, label):
-        btn = QPushButton(f"  {glyph}   {label}")
+        if glyph is PUPPY:
+            btn = QPushButton(f"   {label}")
+            btn.setIcon(puppy_icon())
+            btn.setIconSize(QSize(18, 18))
+        else:
+            btn = QPushButton(f"  {glyph}   {label}")
         btn.setObjectName("nav")
         btn.setCheckable(True)
         btn.setCursor(Qt.PointingHandCursor)
