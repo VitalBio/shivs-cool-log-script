@@ -5,6 +5,31 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.5.1
+
+**You can type in the Problink session now.**
+
+It opened, it connected, it ran init — and then the prompt ignored you.
+Characters appeared as you typed and were wiped a moment later, and nothing
+reached Problink until you pressed Enter, so its history, its line editing
+and its Ctrl-C were all dead.
+
+- **Fixed.** Problink does its own line editing, which means it has to be the
+  only thing drawing that line and it has to see every keystroke as you make
+  it. The session was handing it a terminal set up for neither.
+- **The window closes when you quit Problink.** It used to sit there doing
+  nothing until you pressed a key, then print `cat: stdout: Broken pipe` on
+  its way out.
+- **Your terminal is handed back the way it was lent**, including when you
+  close the window on a live session.
+
+**CH runs its init like the other three.** It was connect-only on the belief
+that `scripts/ch_firmware/init` needed more than one line. It doesn't, so CH
+now goes all the way through — same two lines as CC, HT and IA.
+
+**Fetch has a new icon.** The triangle read as a disclosure arrow and people
+kept waiting for the nav item to drop open. It's a puppy.
+
 ## v3.5.0
 
 **Stop and restart a service without leaving the app.**
