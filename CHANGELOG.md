@@ -5,6 +5,50 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.5.0
+
+**Stop and restart a service without leaving the app.**
+
+Five services across the top of the Commands page — Conductor, CC, IA, HT,
+CH — each with Restart above Stop. The same five a fetch reads from.
+
+- **Restart also starts.** `systemctl restart` starts a service that is
+  stopped, so there is always a way back from Stop. Without that, Stop is a
+  trap: a dead service and nothing on the page to revive it.
+- Every button names the device and shows the exact line before it sends
+  anything, and asks you to tick a box first.
+- All five appear on every device. A CC box has no HT driver, and systemd
+  saying "Unit not found" in the console is clearer than a button that
+  silently isn't there.
+
+**Open a Problink session, already connected.**
+
+Pick CC, HT, IA or CH and a terminal opens that is root on the device, in
+`/etc/problink-repl`, running the right Problink build, with the serial port
+connected and init run. The session is yours from there.
+
+- **It finds the build for you.** The binary's name carries a version and a
+  commit hash and is never the same twice. It is found on PATH, and if two
+  are present it stops and says so rather than picking one.
+- `conn serial` and `exec .../init` are typed in for you, once Problink is
+  listening — not after a guessed delay. If it doesn't pick them up, both
+  lines are printed at the top of the window to paste.
+- CH connects and stops there. Its init needs more than one line, and the
+  dialog says so rather than implying a finished job.
+
+**The confirmation now says what the command actually does.**
+
+It used to read "This changes data on the device. It cannot be undone." for
+everything, which was written for a SQL delete. Stopping a service changes no
+data and Restart puts it back. A warning that overstates gets read past,
+taking the accurate ones with it.
+
+**Gone from the shared command list**
+
+- **Conductor status** — removed.
+- **Restart Conductor** — the Conductor Restart button sends the identical
+  line through the identical dialog.
+
 ## v3.4.0
 
 **Posting an analysis to a ticket works. It never did before.**
