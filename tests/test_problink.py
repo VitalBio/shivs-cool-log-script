@@ -38,6 +38,13 @@ if [ ! -t 0 ]; then
   echo "stub: Errored during run: Inappropriate ioctl for device" >&2
   exit 25
 fi
+# ...and dies on a zero-width terminal the way linefeed does. A pty created
+# without a window size reports 0, and problink divides by it.
+size="$(stty size 2>/dev/null || echo '0 0')"
+if [ "${size##* }" -eq 0 ] 2>/dev/null; then
+  echo "stub: panicked at writer.rs: attempt to divide by zero" >&2
+  exit 101
+fi
 sleep "${STUB_LOAD_SECONDS:-0}"
 echo "problink REPL stub with 366 file descriptors loaded"
 while IFS= read -r line; do echo "GOT: $line"; done
@@ -284,6 +291,39 @@ class TheRemoteScript(unittest.TestCase):
         done = self.run_script("CC")
         self.assertNotIn("Inappropriate ioctl", done.stderr)
         self.assertIn("GOT: conn serial", done.stdout)
+
+    def test_problink_gets_a_terminal_with_a_width(self):
+        """The second thing that went wrong on a device. script(1) takes the
+        window size from its own stdin, and ours is a pipe, so the pty came up
+        0x0 -- and problink's line editor divides by the width:
+
+            panicked at linefeed-0.6.0/src/writer.rs:887:28:
+            attempt to divide by zero
+
+        It survived the short "[no connection]" prompt and died on the longer
+        one conn gives it, so the crash arrived only after the connection was
+        already open. The pty here is 0x0 too unless the script sets it.
+        """
+        self.binary()
+        # Without the fix the stub dies at once, the banner never lands and
+        # the feeder waits out its full thirty seconds. Shorten that so this
+        # fails with its own message instead of a timeout.
+        real = problink.READY_TRIES
+        try:
+            problink.READY_TRIES = 5
+            done = self.run_script("CC")
+        finally:
+            problink.READY_TRIES = real
+        self.assertNotIn("divide by zero", done.stderr)
+        self.assertIn("GOT: conn serial", done.stdout)
+
+    def test_a_width_is_set_even_with_no_terminal_to_measure(self):
+        """stty reads /dev/tty, which is there under ssh -t and not when
+        something else runs this. A fallback matters more than the number."""
+        body = problink.remote_script("CC")
+        self.assertIn("rows=", body)
+        self.assertIn("cols=", body)
+        self.assertIn("stty rows", body)
 
     def test_it_waits_for_the_prompt_before_typing(self):
         """A pty swallows anything written before the program reads. With 366

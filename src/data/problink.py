@@ -24,6 +24,9 @@ The six steps, and what each costs to automate:
   conn serial     typed into problink, not the shell, and only once it is
                   listening.
   exec .../init   likewise.
+  the pty's size  script takes it from its own stdin, which here is a pipe, so
+                  without this the terminal is 0x0 and problink's line editor
+                  divides by the width.
 
 The last two are the awkward ones: they go to problink's own prompt, and
 problink will not read them off a pipe. Handed one it gets as far as loading
@@ -169,6 +172,24 @@ fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT INT TERM
 
+# script(1) copies the window size from its own stdin, and ours is a pipe, so
+# the pty comes up 0x0. problink's line editor divides by the width:
+#
+#   panicked at linefeed-0.6.0/src/writer.rs:887:28:
+#   attempt to divide by zero
+#
+# and then panics again in the destructor cleaning up from that, which aborts.
+# It survives a short prompt and dies on the one `conn` gives it. So take the
+# size off the real terminal and put it on the pty.
+rows=40
+cols=120
+if size="$(stty size < /dev/tty 2>/dev/null)"; then
+  measured_rows="${{size%% *}}"
+  measured_cols="${{size##* }}"
+  if [ "$measured_rows" -gt 0 ] 2>/dev/null; then rows="$measured_rows"; fi
+  if [ "$measured_cols" -gt 0 ] 2>/dev/null; then cols="$measured_cols"; fi
+fi
+
 {{
   # Anything written before problink is listening is swallowed by the pty, so
   # wait for it to say so. script's typescript is the only view of that from
@@ -181,7 +202,7 @@ trap 'rm -f "$log"' EXIT INT TERM
   done
   printf '%s\\n' {fed}
   cat                       # and the session is yours
-}} | script -q -f -c "$1 repl" "$log"
+}} | script -q -f -c "stty rows $rows cols $cols; exec '$1' repl" "$log"
 """
 
 
