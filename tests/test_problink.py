@@ -73,30 +73,50 @@ class WhatGetsTyped(unittest.TestCase):
 
 
 class TheRemoteScript(unittest.TestCase):
-    """Run for real, with a stub standing in for problink."""
+    """Run for real, with a stub standing in for problink.
+
+    The stub goes on PATH, not in REPL_DIR, because that is where the real one
+    is. The first version of this looked in the directory instead and passed
+    its tests perfectly -- the device was the only thing that disagreed:
+
+        problink: expected one problink-* in /etc/problink-repl,
+                  found: problink-*
+
+    /etc/problink-repl holds a scripts symlink and nothing else; the binary
+    lives in /run/current-system/sw/bin. So these now put the stub where the
+    device puts it.
+    """
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="problink-test-")
+        self.bin = os.path.join(self.dir, "bin")
+        self.repl = os.path.join(self.dir, "repl")
+        os.makedirs(self.bin)
+        os.makedirs(os.path.join(self.repl, "scripts"))
         self.real_root = problink.REPL_DIR
-        problink.REPL_DIR = self.dir
+        problink.REPL_DIR = self.repl
 
     def tearDown(self):
         problink.REPL_DIR = self.real_root
 
-    def binary(self, name="problink-4.20.12-e3c0ce2"):
-        path = os.path.join(self.dir, name)
+    def binary(self, name="problink-repl-4.20.13-b6584ad"):
+        path = os.path.join(self.bin, name)
         with open(path, "w") as fh:
             fh.write(STUB)
         os.chmod(path, stat.S_IRWXU)
         return path
 
-    def run_script(self, subsystem="CC", typed=""):
+    def run_script(self, subsystem="CC", typed="", path=None):
         script = os.path.join(self.dir, "run.sh")
         with open(script, "w") as fh:
             fh.write(problink.remote_script(subsystem))
-        done = subprocess.run(["/bin/bash", script], input=typed,
+        env = dict(os.environ)
+        # The stub's directory first, then the usual places -- the script
+        # itself needs basename and cat, and a PATH holding only the stub
+        # tests nothing except that coreutils exist.
+        env["PATH"] = (path or self.bin) + ":/usr/bin:/bin"
+        return subprocess.run(["/bin/bash", script], input=typed, env=env,
                               capture_output=True, text=True, timeout=30)
-        return done
 
     def test_the_two_lines_arrive_at_the_prompt(self):
         self.binary()
@@ -119,33 +139,66 @@ class TheRemoteScript(unittest.TestCase):
         self.assertIn("GOT: something I typed", out)
         self.assertLess(out.index("GOT: exec"), out.index("GOT: something"))
 
-    def test_the_binary_is_found_whatever_its_version(self):
-        self.binary("problink-9.9.9-deadbeef")
+    def test_the_binary_is_found_on_path_not_in_the_directory(self):
+        """The bug this replaces: it looked in /etc/problink-repl, which holds
+        only a scripts symlink. The real binary is on PATH."""
+        self.binary("problink-repl-9.9.9-deadbee")
         out = self.run_script("CC").stdout
-        self.assertIn("problink: using problink-9.9.9-deadbeef", out)
+        self.assertIn("problink: using problink-repl-9.9.9-deadbee", out)
+
+    def test_the_name_in_the_directory_is_not_mistaken_for_it(self):
+        """A file of that name sitting in REPL_DIR must not satisfy the search
+        -- that is exactly the wrong answer the first version gave."""
+        stray = os.path.join(self.repl, "problink-repl-0.0.0-aaaaaaa")
+        with open(stray, "w") as fh:
+            fh.write(STUB)
+        os.chmod(stray, stat.S_IRWXU)
+        done = self.run_script("CC")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("expected one problink*", done.stderr)
+
+    def test_either_naming_is_found(self):
+        """It is problink-repl-* today and was described as problink-*. Both
+        should work rather than one of them being a silent failure."""
+        for name in ("problink-4.20.13-b6584ad", "problink-repl-4.20.13-b6584ad"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.binary(name)
+                self.assertIn(f"problink: using {name}",
+                              self.run_script("CC").stdout)
+
+    def test_the_same_binary_on_PATH_twice_is_still_one(self):
+        """PATH often lists a directory more than once, and on these devices
+        several entries point at the same profile. Counting the name twice
+        would refuse a device that is perfectly fine."""
+        self.binary()
+        twice = f"{self.bin}:{self.bin}"       # the duplicate PATH entry
+        out = self.run_script("CC", path=twice).stdout
+        self.assertIn("problink: using problink-repl-4.20.13-b6584ad", out)
 
     def test_two_binaries_stop_rather_than_pick(self):
         """Choosing between two builds is guessing which one you meant, and
         the wrong one talks to the instrument just as happily."""
-        self.binary("problink-4.20.12-e3c0ce2")
-        self.binary("problink-4.21.0-aaaaaaa")
+        self.binary("problink-repl-4.20.13-b6584ad")
+        self.binary("problink-repl-4.21.0-aaaaaaa")
         done = self.run_script("CC")
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("expected one problink-*", done.stderr)
+        self.assertIn("expected one problink*", done.stderr)
 
     def test_no_binary_says_so(self):
         done = self.run_script("CC")
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("expected one problink-*", done.stderr)
+        self.assertIn("expected one problink*", done.stderr)
 
     def test_a_missing_directory_says_so(self):
+        """The cd still matters: exec's scripts/ path is relative to it."""
         problink.REPL_DIR = os.path.join(self.dir, "nowhere")
         done = self.run_script("CC")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no", done.stderr.lower())
 
     def test_a_file_that_is_not_executable_is_not_run(self):
-        path = os.path.join(self.dir, "problink-4.20.12-e3c0ce2")
+        path = os.path.join(self.bin, "problink-repl-4.20.13-b6584ad")
         with open(path, "w") as fh:
             fh.write(STUB)
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)

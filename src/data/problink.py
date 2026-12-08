@@ -14,10 +14,13 @@ The six steps, and what each costs to automate:
                   draw a prompt.
   sudo -i         a root login shell. If the device wants a password, you are
                   sitting right there to type it; nothing here ever handles it.
-  cd              /etc/problink-repl.
-  problink-*      the binary carries a version and a commit hash, so its name
-                  changes under you. The script expands the glob and refuses
-                  if it does not find exactly one, rather than picking.
+  cd              /etc/problink-repl. Not for the binary -- for the relative
+                  `scripts/...` path that exec uses, which is a symlink there.
+  problink-*      the binary is on PATH, not in that directory. These devices
+                  are NixOS, so it lives in /run/current-system/sw/bin and its
+                  name carries a version and a commit hash -- today
+                  problink-repl-4.20.13-b6584ad. The script scans PATH and
+                  refuses unless exactly one matches, rather than picking.
   conn serial     typed into problink, not the shell.
   exec .../init   likewise.
 
@@ -41,6 +44,11 @@ from data import scripts
 
 REPL_DIR = "/etc/problink-repl"
 BAUD = "2000000"
+
+# What the binary is called before the version and commit hash. Loose enough to
+# survive a rename from problink-repl-* back to problink-*, tight enough not to
+# match something else that happens to start with the word.
+BINARY_GLOB = "problink*"
 
 # (name, has an init script we understand). CH has one, but it needs more than
 # a single exec, so it connects and stops there rather than pretending.
@@ -99,12 +107,26 @@ cd {REPL_DIR} 2>/dev/null || {{
   exit 1
 }}
 
-# The binary's name carries a version and a commit hash, so it is never the
-# same twice. Exactly one, or stop: picking between two would be guessing
-# which build you meant.
-set -- problink-*
-if [ "$#" -ne 1 ] || [ ! -x "$1" ]; then
-  echo "problink: expected one problink-* in {REPL_DIR}, found: $*" >&2
+# The binary is on PATH, not in this directory -- the cd above is for the
+# relative scripts/ path that exec uses. Its name carries a version and a
+# commit hash, so it is never the same twice; find it rather than ask you to.
+found=""
+IFS=:
+for dir in $PATH; do
+  for candidate in "$dir"/{BINARY_GLOB}; do
+    [ -x "$candidate" ] || continue
+    name="$(basename "$candidate")"
+    case " $found " in *" $name "*) continue ;; esac
+    found="$found $name"
+  done
+done
+unset IFS
+
+# Exactly one, or stop: picking between two builds would be guessing which one
+# you meant, and the wrong one talks to the instrument just as happily.
+set -- $found
+if [ "$#" -ne 1 ]; then
+  echo "problink: expected one {BINARY_GLOB} on PATH, found:${{found:- nothing}}" >&2
   exit 1
 fi
 
@@ -112,7 +134,7 @@ echo "problink: using $1"
 {note}
 # The lines go in ahead of your keystrokes; cat hands the session over after
 # them, so the prompt you land on is the one they have already run in.
-{{ printf '%s\\n' {fed}; cat; }} | "./$1"
+{{ printf '%s\\n' {fed}; cat; }} | "$1"
 """
 
 
