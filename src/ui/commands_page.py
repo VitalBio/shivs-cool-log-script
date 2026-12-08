@@ -198,7 +198,7 @@ class CommandsPage(QWidget):
         device said. This one is a prompt you sit at, so the app does the part
         that is identical every time and hands over a terminal.
         """
-        card = Card("problink",
+        card = Card("Problink",
                     "Opens a terminal already connected. Root on the device, "
                     "the right binary found, the port connected and init run.")
         row = QHBoxLayout()
@@ -236,9 +236,9 @@ class CommandsPage(QWidget):
 
         lines = problink.repl_lines(subsystem)
         box = QMessageBox(self)
-        box.setWindowTitle(f"problink {subsystem} on {host}")
+        box.setWindowTitle(f"Problink {subsystem} on {host}")
         box.setIcon(QMessageBox.Question)
-        box.setText(f"Open a problink session on {subsystem} at {host}?")
+        box.setText(f"Open a Problink session on {subsystem} at {host}?")
         detail = ("This opens a terminal, becomes root on the device, and runs:"
                   "\n\n    " + "\n    ".join(lines) + "\n")
         if not problink.has_init(subsystem):
@@ -257,7 +257,7 @@ class CommandsPage(QWidget):
             problink.command(host, subsystem),
             problink.note(host, subsystem),
             shown=problink.shown(host, subsystem),
-            done_note="problink closed. Nothing here is still connected.")
+            done_note="Problink closed. Nothing here is still connected.")
         if not ok:
             QMessageBox.warning(self, APP_TITLE,
                                 f"Couldn't open Terminal.\n\n{detail}")

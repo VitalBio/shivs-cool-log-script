@@ -228,9 +228,9 @@ def shown(host, subsystem):
 def note(host, subsystem):
     """The header of the Terminal window."""
     lines = repl_lines(subsystem)
-    out = [f"Starting problink on {subsystem.upper()} at {host}.",
+    out = [f"Starting Problink on {subsystem.upper()} at {host}.",
            "",
-           "  If problink doesn't pick these up by itself, paste them:"]
+           "  If Problink doesn't pick these up by itself, paste them:"]
     out += [f"      {line}" for line in lines]
     if not has_init(subsystem):
         out += ["", f"  {subsystem.upper()}'s init isn't automated yet — "
