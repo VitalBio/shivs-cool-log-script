@@ -21,14 +21,32 @@ The six steps, and what each costs to automate:
                   name carries a version and a commit hash -- today
                   problink-repl-4.20.13-b6584ad. The script scans PATH and
                   refuses unless exactly one matches, rather than picking.
-  conn serial     typed into problink, not the shell.
+  conn serial     typed into problink, not the shell, and only once it is
+                  listening.
   exec .../init   likewise.
 
-The last two are the awkward ones: they go to problink's own prompt. They are
-piped in ahead of your keystrokes and `cat` hands the session over afterwards,
-so you end up at the prompt with both already run. If problink turns out to
-want a terminal on its stdin and ignores them, nothing is lost -- they are
-printed at the top of the window too, ready to paste.
+The last two are the awkward ones: they go to problink's own prompt, and
+problink will not read them off a pipe. Handed one it gets as far as loading
+its descriptors and then dies:
+
+    [no connection] Errored during run: Io(Os { code: 25,
+      kind: Uncategorized, message: "Inappropriate ioctl for device" })
+
+ENOTTY. It wants a terminal, and sets one up before it reads anything. So the
+session runs under `script`, which gives it a real pty and copies our pipe
+into it. Neither `problink repl` nor `problink run <path>` takes commands up
+front, so there is no cleaner door.
+
+That leaves a race: input written before problink starts reading is eaten by
+the pty, and 366 descriptors take a moment to load. Rather than guess at a
+delay, the feeder watches `script`'s own typescript for the ready banner and
+sends the lines when it appears -- a tenth of a second on a warm device,
+however long it takes on a cold one. If the banner never comes it sends
+anyway after thirty seconds, because a prompt you have to paste two lines
+into beats one that hangs.
+
+If `script` is missing, the session still opens; the two lines are yours to
+paste. They are printed at the top of the window either way.
 
 The remote script travels base64-encoded. Not to hide it -- the window prints
 the readable version before it runs -- but because it would otherwise cross
@@ -49,6 +67,13 @@ BAUD = "2000000"
 # survive a rename from problink-repl-* back to problink-*, tight enough not to
 # match something else that happens to start with the word.
 BINARY_GLOB = "problink*"
+
+# What problink prints when it is listening. Waiting for this is what keeps
+# the two lines from being written into a pty nobody is reading yet.
+READY = "file descriptors loaded"
+
+# How long to wait for it before sending regardless, in 0.2s steps.
+READY_TRIES = 150
 
 # (name, has an init script we understand). CH has one, but it needs more than
 # a single exec, so it connects and stops there rather than pretending.
@@ -132,9 +157,31 @@ fi
 
 echo "problink: using $1"
 {note}
-# The lines go in ahead of your keystrokes; cat hands the session over after
-# them, so the prompt you land on is the one they have already run in.
-{{ printf '%s\\n' {fed}; cat; }} | "$1"
+if ! command -v script >/dev/null 2>&1; then
+  echo "problink: no 'script' on this device, so the lines below are yours to" >&2
+  echo "          paste once the prompt appears." >&2
+  exec "$1" repl
+fi
+
+# problink will not read from a pipe -- it sets up a terminal before it reads
+# anything, and a pipe earns it ENOTTY. script gives it a real pty and copies
+# our end into it.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT INT TERM
+
+{{
+  # Anything written before problink is listening is swallowed by the pty, so
+  # wait for it to say so. script's typescript is the only view of that from
+  # out here; -f makes it flush as it goes.
+  tries=0
+  until grep -q '{READY}' "$log" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -gt {READY_TRIES} ] && break
+    sleep 0.2
+  done
+  printf '%s\\n' {fed}
+  cat                       # and the session is yours
+}} | script -q -f -c "$1 repl" "$log"
 """
 
 

@@ -18,6 +18,7 @@ import base64
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -28,11 +29,67 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from data import problink              # noqa: E402
 
+# Stands in for problink, and refuses a pipe exactly as problink does. The
+# real one dies with ENOTTY ("Inappropriate ioctl for device") before reading
+# a byte, which is the bug these tests exist to keep out.
 STUB = """\
 #!/bin/bash
-echo "problink ready"
+if [ ! -t 0 ]; then
+  echo "stub: Errored during run: Inappropriate ioctl for device" >&2
+  exit 25
+fi
+sleep "${STUB_LOAD_SECONDS:-0}"
+echo "problink REPL stub with 366 file descriptors loaded"
 while IFS= read -r line; do echo "GOT: $line"; done
-echo "problink: stdin closed"
+echo "stub: stdin closed"
+"""
+
+# Stands in for util-linux `script`, whose -c/-f flags macOS's own does not
+# have. It is the real thing in the one way that matters: the child gets a
+# genuine pty, and our pipe is copied into it.
+FAKE_SCRIPT = """\
+#!%s
+import os, pty, select, sys
+
+argv = sys.argv[1:]
+command, log = "", ""
+while argv:
+    item = argv.pop(0)
+    if item == "-c":
+        command = argv.pop(0)
+    elif item in ("-q", "-f", "-e"):
+        continue
+    else:
+        log = item
+
+pid, master = pty.fork()
+if pid == 0:
+    os.execv("/bin/bash", ["/bin/bash", "-c", command])
+
+# pty.spawn() would do most of this, but it leaves the pty open when our own
+# stdin ends, and the child then blocks on a read that can never return. A
+# real terminal sends EOF at that point, so this one does too.
+watching = [master, 0]
+with open(log, "wb", buffering=0) as typescript:
+    while master in watching:
+        ready, _, _ = select.select(watching, [], [])
+        if master in ready:
+            try:
+                data = os.read(master, 1024)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            os.write(1, data)
+            typescript.write(data)
+        if 0 in ready:
+            data = os.read(0, 1024)
+            if data:
+                os.write(master, data)
+            else:
+                os.write(master, b"\\x04")      # ^D, as a terminal would
+                watching.remove(0)
+os.waitpid(pid, 0)
 """
 
 
@@ -95,6 +152,13 @@ class TheRemoteScript(unittest.TestCase):
         os.makedirs(os.path.join(self.repl, "scripts"))
         self.real_root = problink.REPL_DIR
         problink.REPL_DIR = self.repl
+        self.fake_script()
+
+    def fake_script(self):
+        path = os.path.join(self.bin, "script")
+        with open(path, "w") as fh:
+            fh.write(FAKE_SCRIPT % sys.executable)
+        os.chmod(path, stat.S_IRWXU)
 
     def tearDown(self):
         problink.REPL_DIR = self.real_root
@@ -106,7 +170,7 @@ class TheRemoteScript(unittest.TestCase):
         os.chmod(path, stat.S_IRWXU)
         return path
 
-    def run_script(self, subsystem="CC", typed="", path=None):
+    def run_script(self, subsystem="CC", typed="", path=None, load=None):
         script = os.path.join(self.dir, "run.sh")
         with open(script, "w") as fh:
             fh.write(problink.remote_script(subsystem))
@@ -115,6 +179,8 @@ class TheRemoteScript(unittest.TestCase):
         # itself needs basename and cat, and a PATH holding only the stub
         # tests nothing except that coreutils exist.
         env["PATH"] = (path or self.bin) + ":/usr/bin:/bin"
+        if load is not None:
+            env["STUB_LOAD_SECONDS"] = str(load)
         return subprocess.run(["/bin/bash", script], input=typed, env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -204,6 +270,74 @@ class TheRemoteScript(unittest.TestCase):
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
         done = self.run_script("CC")
         self.assertNotEqual(done.returncode, 0)
+
+    def test_problink_is_given_a_terminal_not_a_pipe(self):
+        """The bug this replaces. Handed a pipe, problink gets as far as
+        loading its descriptors and dies with ENOTTY before reading a byte:
+
+            Errored during run: Io(Os { code: 25, ...
+              message: "Inappropriate ioctl for device" })
+
+        The stub refuses a pipe the same way, so a script that stopped using
+        `script` would fail here rather than on an instrument."""
+        self.binary()
+        done = self.run_script("CC")
+        self.assertNotIn("Inappropriate ioctl", done.stderr)
+        self.assertIn("GOT: conn serial", done.stdout)
+
+    def test_it_waits_for_the_prompt_before_typing(self):
+        """A pty swallows anything written before the program reads. With 366
+        descriptors to load that window is real, and a delay guessed here is
+        a delay wrong on somebody else's device."""
+        self.binary()
+        out = self.run_script("CC", load=2).stdout
+        self.assertIn("GOT: conn serial /dev/ttyCC 2000000", out)
+        self.assertIn("GOT: exec scripts/cc_firmware/init", out)
+
+    def test_it_gives_up_waiting_rather_than_hanging(self):
+        """If the banner never comes -- a reworded one, a version that says
+        nothing -- the lines go anyway. A prompt you must paste into beats a
+        window that never returns."""
+        quiet = STUB.replace(
+            'echo "problink REPL stub with 366 file descriptors loaded"', "true")
+        path = os.path.join(self.bin, "problink-repl-4.20.13-b6584ad")
+        with open(path, "w") as fh:
+            fh.write(quiet)
+        os.chmod(path, stat.S_IRWXU)
+        real = problink.READY_TRIES
+        try:
+            problink.READY_TRIES = 2          # ~0.4s, not 30
+            out = self.run_script("CC").stdout
+        finally:
+            problink.READY_TRIES = real
+        self.assertIn("GOT: conn serial", out)
+
+    def test_a_device_without_script_still_opens_a_session(self):
+        """No pre-typing there, but a prompt is most of the value.
+
+        PATH has to hold no `script` at all, not merely lose ours: macOS
+        ships one of its own with different flags, and leaving /usr/bin on
+        PATH meant this test was quietly exercising that instead -- it hung
+        rather than failing, which is how it was noticed.
+        """
+        bare = os.path.join(self.dir, "bare")
+        os.makedirs(bare)
+        for tool in ("basename", "sleep", "grep", "cat", "mktemp", "rm"):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, os.path.join(bare, tool))
+        self.binary()
+        shutil.copy2(os.path.join(self.bin, "problink-repl-4.20.13-b6584ad"),
+                     os.path.join(bare, "problink-repl-4.20.13-b6584ad"))
+        self.assertIsNone(shutil.which("script", path=bare))
+
+        script = os.path.join(self.dir, "run.sh")
+        with open(script, "w") as fh:
+            fh.write(problink.remote_script("CC"))
+        env = dict(os.environ, PATH=bare)
+        done = subprocess.run(["/bin/bash", script], input="", env=env,
+                              capture_output=True, text=True, timeout=30)
+        self.assertIn("yours to", done.stderr)
 
     def test_ch_warns_that_init_is_on_you(self):
         self.binary()
