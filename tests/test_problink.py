@@ -1,0 +1,217 @@
+"""
+Checks for the problink session.
+
+The script this builds becomes root on an instrument and types into a prompt,
+having crossed a local shell, ssh and a root shell on the way. Each of those
+would quote it differently, so most of what is worth pinning is that it comes
+out the other end as exactly what was written -- and that the places where it
+could guess instead refuse.
+
+The remote half is run for real against a stub binary rather than matched
+against a string: a script that reads correctly and does nothing is the thing
+these tests exist to catch.
+
+Run:  python3 tests/test_problink.py
+"""
+
+import base64
+import os
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from data import problink              # noqa: E402
+
+STUB = """\
+#!/bin/bash
+echo "problink ready"
+while IFS= read -r line; do echo "GOT: $line"; done
+echo "problink: stdin closed"
+"""
+
+
+class WhatGetsTyped(unittest.TestCase):
+
+    def test_the_port_is_upper_and_the_script_is_lower(self):
+        """The device names the port CC and the repo names the folder cc. One
+        list, two spellings, and getting either wrong fails on the instrument
+        rather than here."""
+        self.assertEqual(problink.device("cc"), "/dev/ttyCC")
+        self.assertEqual(problink.init_script("CC"), "scripts/cc_firmware/init")
+
+    def test_a_subsystem_with_init_types_both_lines(self):
+        self.assertEqual(problink.repl_lines("IA"), [
+            "conn serial /dev/ttyIA 2000000",
+            "exec scripts/ia_firmware/init",
+        ])
+
+    def test_ch_connects_and_stops(self):
+        """CH has an init, but it needs more than one exec. Connecting is
+        real work and worth having; pretending to finish the job is not."""
+        self.assertEqual(problink.repl_lines("CH"),
+                         ["conn serial /dev/ttyCH 2000000"])
+        self.assertFalse(problink.has_init("CH"))
+
+    def test_every_offered_subsystem_produces_lines(self):
+        for name in problink.names():
+            self.assertTrue(problink.repl_lines(name))
+
+    def test_an_unknown_subsystem_is_refused(self):
+        for bad in ("XX", "", None, "cc; rm -rf /"):
+            with self.assertRaises(ValueError):
+                problink.repl_lines(bad)
+
+    def test_a_missing_host_is_refused(self):
+        with self.assertRaises(ValueError):
+            problink.command("", "CC")
+
+
+class TheRemoteScript(unittest.TestCase):
+    """Run for real, with a stub standing in for problink."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="problink-test-")
+        self.real_root = problink.REPL_DIR
+        problink.REPL_DIR = self.dir
+
+    def tearDown(self):
+        problink.REPL_DIR = self.real_root
+
+    def binary(self, name="problink-4.20.12-e3c0ce2"):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as fh:
+            fh.write(STUB)
+        os.chmod(path, stat.S_IRWXU)
+        return path
+
+    def run_script(self, subsystem="CC", typed=""):
+        script = os.path.join(self.dir, "run.sh")
+        with open(script, "w") as fh:
+            fh.write(problink.remote_script(subsystem))
+        done = subprocess.run(["/bin/bash", script], input=typed,
+                              capture_output=True, text=True, timeout=30)
+        return done
+
+    def test_the_two_lines_arrive_at_the_prompt(self):
+        self.binary()
+        out = self.run_script("CC").stdout
+        self.assertIn("GOT: conn serial /dev/ttyCC 2000000", out)
+        self.assertIn("GOT: exec scripts/cc_firmware/init", out)
+
+    def test_they_arrive_in_order(self):
+        """init on a port that was never connected is a different failure,
+        and a confusing one."""
+        self.binary()
+        out = self.run_script("CC").stdout
+        self.assertLess(out.index("GOT: conn serial"), out.index("GOT: exec"))
+
+    def test_the_session_is_still_yours_afterwards(self):
+        """The whole point. If the fed lines closed the input, you would land
+        on a dead prompt."""
+        self.binary()
+        out = self.run_script("CC", typed="something I typed\n").stdout
+        self.assertIn("GOT: something I typed", out)
+        self.assertLess(out.index("GOT: exec"), out.index("GOT: something"))
+
+    def test_the_binary_is_found_whatever_its_version(self):
+        self.binary("problink-9.9.9-deadbeef")
+        out = self.run_script("CC").stdout
+        self.assertIn("problink: using problink-9.9.9-deadbeef", out)
+
+    def test_two_binaries_stop_rather_than_pick(self):
+        """Choosing between two builds is guessing which one you meant, and
+        the wrong one talks to the instrument just as happily."""
+        self.binary("problink-4.20.12-e3c0ce2")
+        self.binary("problink-4.21.0-aaaaaaa")
+        done = self.run_script("CC")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("expected one problink-*", done.stderr)
+
+    def test_no_binary_says_so(self):
+        done = self.run_script("CC")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("expected one problink-*", done.stderr)
+
+    def test_a_missing_directory_says_so(self):
+        problink.REPL_DIR = os.path.join(self.dir, "nowhere")
+        done = self.run_script("CC")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("no", done.stderr.lower())
+
+    def test_a_file_that_is_not_executable_is_not_run(self):
+        path = os.path.join(self.dir, "problink-4.20.12-e3c0ce2")
+        with open(path, "w") as fh:
+            fh.write(STUB)
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+        done = self.run_script("CC")
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_ch_warns_that_init_is_on_you(self):
+        self.binary()
+        done = self.run_script("CH")
+        self.assertIn("GOT: conn serial /dev/ttyCH", done.stdout)
+        self.assertNotIn("exec", done.stdout)
+        self.assertIn("not automated", done.stderr)
+
+
+class TheLineTerminalIsHanded(unittest.TestCase):
+
+    def test_it_asks_for_a_terminal_on_the_far_end(self):
+        """Without -t there is no tty: sudo cannot ask, and problink has no
+        prompt to draw."""
+        line = problink.command("proto-0030", "CC")
+        self.assertIn("ssh -t ", line)
+
+    def test_the_payload_survives_the_journey_unchanged(self):
+        """It crosses a local shell, ssh and a root shell. base64 is there so
+        none of them has an opinion about it."""
+        line = problink.command("proto-0030", "CC")
+        blob = re.findall(r"\b[A-Za-z0-9+/]{40,}={0,2}", line)
+        self.assertTrue(blob, line)
+        back = base64.b64decode(blob[0]).decode()
+        self.assertEqual(back, problink.remote_script("CC"))
+
+    def test_the_remote_part_is_one_quoted_argument(self):
+        """Split by a shell, the remote command has to arrive whole."""
+        line = problink.command("proto-0030", "CC")
+        parts = shlex.split(line)
+        self.assertEqual(parts[0], "ssh")
+        self.assertIn("mktemp", parts[-1])
+        self.assertIn("sudo -i bash", parts[-1])
+
+    def test_it_never_carries_a_password(self):
+        """sudo may ask on the device. The person is sitting there; this app
+        has no business holding the answer."""
+        line = problink.command("proto-0030", "CC")
+        for word in ("password", "passwd", "-S", "askpass"):
+            self.assertNotIn(word, line.lower())
+
+    def test_the_temporary_script_is_cleaned_up(self):
+        self.assertIn("rm -f", problink.command("proto-0030", "CC"))
+
+    def test_what_the_window_prints_is_readable(self):
+        """`shown` is what a person reads before it runs. A base64 blob tells
+        them nothing, which is the same as not showing it."""
+        shown = problink.shown("proto-0030", "CC")
+        self.assertIn("proto-0030", shown)
+        self.assertNotIn("base64", shown)
+        self.assertLess(len(shown), 160)
+
+    def test_the_header_offers_the_lines_to_paste(self):
+        """The fallback if problink ignores what was piped to it."""
+        note = problink.note("proto-0030", "CC")
+        for line in problink.repl_lines("CC"):
+            self.assertIn(line, note)
+
+    def test_the_header_says_ch_is_only_half_done(self):
+        self.assertIn("isn't automated", problink.note("proto-0030", "CH"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

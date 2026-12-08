@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
-from data import commands, config, scripts, services
+from data import commands, config, problink, scripts, services
 from ui.common import Card, host_label, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
 from ui.theme import AMBER, BORDER, INK, MUTED, SUBTLE
@@ -130,6 +130,9 @@ class CommandsPage(QWidget):
         self.service_btns = []
         root.addWidget(self._services_card())
 
+        self.problink_btns = []
+        root.addWidget(self._problink_card())
+
         body = QHBoxLayout()
         body.setSpacing(16)
 
@@ -188,6 +191,77 @@ class CommandsPage(QWidget):
         card.body.addLayout(grid)
         return card
 
+    def _problink_card(self):
+        """Which subsystem to problink into, and nothing else.
+
+        Everything else on this page runs to completion and prints what the
+        device said. This one is a prompt you sit at, so the app does the part
+        that is identical every time and hands over a terminal.
+        """
+        card = Card("problink",
+                    "Opens a terminal already connected. Root on the device, "
+                    "the right binary found, the port connected and init run.")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.setContentsMargins(0, 4, 0, 0)
+
+        for name in problink.names():
+            btn = QPushButton(name)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumWidth(96)
+            if problink.has_init(name):
+                btn.setToolTip(f"Connect {problink.device(name)} and run "
+                               f"{problink.init_script(name)}.")
+            else:
+                btn.setToolTip(f"Connect {problink.device(name)}. "
+                               f"{name}'s init isn't automated yet.")
+            btn.clicked.connect(lambda _, n=name: self._problink(n))
+            row.addWidget(btn)
+            self.problink_btns.append(btn)
+
+        row.addStretch(1)
+        card.body.addLayout(row)
+        return card
+
+    def _problink(self, subsystem):
+        """Confirm, then hand the session to Terminal.
+
+        Asked about even though nothing is destroyed: it becomes root on an
+        instrument and runs init on a subsystem, and the lines it will type
+        are worth seeing once before they are typed.
+        """
+        host = self.host.currentData()
+        if not host:
+            return
+
+        lines = problink.repl_lines(subsystem)
+        box = QMessageBox(self)
+        box.setWindowTitle(f"problink {subsystem} on {host}")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Open a problink session on {subsystem} at {host}?")
+        detail = ("This opens a terminal, becomes root on the device, and runs:"
+                  "\n\n    " + "\n    ".join(lines) + "\n")
+        if not problink.has_init(subsystem):
+            detail += (f"\n{subsystem} connects only — its init needs more than "
+                       f"one line and isn't automated yet.\n")
+        detail += "\nThe session is yours; close the window when you're done."
+        box.setInformativeText(detail)
+        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
+        box.button(QMessageBox.Ok).setText("Open the session")
+        box.setDefaultButton(QMessageBox.Cancel)
+        if box.exec_() != QMessageBox.Ok:
+            return
+
+        from ui import terminal
+        ok, detail = terminal.run(
+            problink.command(host, subsystem),
+            problink.note(host, subsystem),
+            shown=problink.shown(host, subsystem),
+            done_note="problink closed. Nothing here is still connected.")
+        if not ok:
+            QMessageBox.warning(self, APP_TITLE,
+                                f"Couldn't open Terminal.\n\n{detail}")
+
     # ── filling it in ─────────────────────────────────────────────────────────
 
     def refresh(self):
@@ -211,7 +285,7 @@ class CommandsPage(QWidget):
                 w.deleteLater()
 
         host = self.host.currentData()
-        for btn in self.service_btns:
+        for btn in self.service_btns + self.problink_btns:
             btn.setEnabled(bool(host))
         cmds, note = commands.load()
         commands.mark_new(cmds, self.win.cfg)

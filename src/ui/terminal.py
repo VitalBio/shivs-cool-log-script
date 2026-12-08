@@ -41,7 +41,7 @@ echo
 status=$?
 echo
 if [ $status -eq 0 ]; then
-  echo "  Done. Go back to The Lore Keeper -- it will check again by itself."
+  echo "  {done_note}"
 else
   echo "  That didn't finish ($status). The lines above say why."
 fi
@@ -49,11 +49,18 @@ echo
 """
 
 
-def run(command, note, shown=""):
+# What the window says when the command exits cleanly. The default is written
+# for a setup step, where going back to the app is the next thing to do. A
+# session you sat in for twenty minutes ends differently, so callers can say.
+DONE = "Done. Go back to The Lore Keeper -- it will check again by itself."
+
+
+def run(command, note, shown="", done_note=""):
     """Open Terminal with `command` already running. Returns (ok, detail)."""
     if not command.strip():
         return False, "No command to run."
-    body = SCRIPT.format(command=command, note=note, shown=shown or command)
+    body = SCRIPT.format(command=command, note=note, shown=shown or command,
+                         done_note=done_note or DONE)
     try:
         handle, path = tempfile.mkstemp(prefix="lorekeeper-setup-", suffix=".command")
         with os.fdopen(handle, "w") as script:
