@@ -15,14 +15,22 @@ Run:  python3 tests/test_problink.py
 """
 
 import base64
+import collections
+import fcntl
 import os
+import pty
 import re
+import select
 import shlex
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -115,12 +123,22 @@ class WhatGetsTyped(unittest.TestCase):
             "exec scripts/ia_firmware/init",
         ])
 
-    def test_ch_connects_and_stops(self):
-        """CH has an init, but it needs more than one exec. Connecting is
-        real work and worth having; pretending to finish the job is not."""
-        self.assertEqual(problink.repl_lines("CH"),
-                         ["conn serial /dev/ttyCH 2000000"])
-        self.assertFalse(problink.has_init("CH"))
+    def test_ch_runs_its_init_like_the_rest(self):
+        """CH used to connect and stop, on the belief that its init needed
+        more than one exec. It does not."""
+        self.assertEqual(problink.repl_lines("CH"), [
+            "conn serial /dev/ttyCH 2000000",
+            "exec scripts/ch_firmware/init",
+        ])
+
+    def test_every_subsystem_connects_and_inits(self):
+        """No subsystem is half-done any more, and a new one that arrives
+        without both lines is a mistake rather than a policy."""
+        for name in problink.names():
+            lines = problink.repl_lines(name)
+            self.assertEqual(len(lines), 2, name)
+            self.assertTrue(lines[0].startswith("conn serial "), name)
+            self.assertTrue(lines[1].startswith("exec scripts/"), name)
 
     def test_every_offered_subsystem_produces_lines(self):
         for name in problink.names():
@@ -379,12 +397,13 @@ class TheRemoteScript(unittest.TestCase):
                               capture_output=True, text=True, timeout=30)
         self.assertIn("yours to", done.stderr)
 
-    def test_ch_warns_that_init_is_on_you(self):
+    def test_ch_goes_all_the_way_through_like_the_rest(self):
+        """It used to connect and stop, and say so on stderr."""
         self.binary()
         done = self.run_script("CH")
-        self.assertIn("GOT: conn serial /dev/ttyCH", done.stdout)
-        self.assertNotIn("exec", done.stdout)
-        self.assertIn("not automated", done.stderr)
+        self.assertIn("GOT: conn serial /dev/ttyCH 2000000", done.stdout)
+        self.assertIn("GOT: exec scripts/ch_firmware/init", done.stdout)
+        self.assertNotIn("not automated", done.stderr)
 
 
 class TheLineTerminalIsHanded(unittest.TestCase):
@@ -436,8 +455,175 @@ class TheLineTerminalIsHanded(unittest.TestCase):
         for line in problink.repl_lines("CC"):
             self.assertIn(line, note)
 
-    def test_the_header_says_ch_is_only_half_done(self):
-        self.assertIn("isn't automated", problink.note("proto-0030", "CH"))
+    def test_the_header_no_longer_calls_anything_half_done(self):
+        for name in problink.names():
+            self.assertNotIn("isn't automated", problink.note("proto-0030", name))
+
+
+class TheTerminalItBorrows(unittest.TestCase):
+    """What happens to the terminal the session is handed.
+
+    Every other test here gives the script a pipe for stdin. That is honest
+    about everything except the terminal, and the terminal is where this one
+    went wrong: you could open a session, watch the two lines land, and then
+    not be able to type into it. Characters appeared and were wiped a moment
+    later.
+
+    The cause was the half of script(1) we had not replaced. Given a terminal
+    for stdin it puts that terminal into raw mode, because it is relaying
+    keystrokes to a program that does its own line editing. Given a pipe it
+    does not -- and the only thing left on the ssh pty is `cat`, which never
+    touches termios. So the pty kept sshd's settings:
+
+        isig icanon iexten echo
+
+    ICANON held every keystroke until Enter; ECHO drew them on a screen
+    problink believed it owned, and problink wiped them on its next redraw.
+
+    None of that is visible through a pipe, so these run the script on a real
+    pty and read the line discipline off the other end of it.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="problink-tty-")
+        self.bin = os.path.join(self.dir, "bin")
+        self.repl = os.path.join(self.dir, "repl")
+        os.makedirs(self.bin)
+        os.makedirs(os.path.join(self.repl, "scripts"))
+        self.real_root = problink.REPL_DIR
+        problink.REPL_DIR = self.repl
+        for name, body in (("script", FAKE_SCRIPT % sys.executable),
+                           ("problink-repl-4.20.13-b6584ad", STUB)):
+            path = os.path.join(self.bin, name)
+            with open(path, "w") as fh:
+                fh.write(body)
+            os.chmod(path, stat.S_IRWXU)
+
+    def tearDown(self):
+        problink.REPL_DIR = self.real_root
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def session(self, typed="", subsystem="CC", timeout=25):
+        """Run the script on a pty and report what the terminal looked like.
+
+        Three samples: before it starts, once the second line has landed --
+        the session live, with you sitting at the prompt -- and after it has
+        exited. Bounded at every step, and it never waits on the child
+        without a way out: an earlier version of this called waitpid with no
+        timeout and hung instead of failing, which is the one outcome a test
+        must not have.
+        """
+        script = os.path.join(self.dir, "run.sh")
+        with open(script, "w") as fh:
+            fh.write(problink.remote_script(subsystem))
+        env = dict(os.environ)
+        env["PATH"] = self.bin + ":/usr/bin:/bin"
+
+        pid, master = pty.fork()
+        if pid == 0:                                  # pragma: no cover
+            try:
+                os.execve("/bin/bash", ["/bin/bash", script], env)
+            finally:
+                os._exit(127)
+
+        # A terminal has a size. Without one the stub dies the way linefeed
+        # does, and this would be measuring that instead.
+        fcntl.ioctl(master, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", 40, 120, 0, 0))
+
+        before = termios.tcgetattr(master)
+        during, output = None, ""
+        typed_at, quit_at, reaped = None, None, False
+        deadline = time.time() + timeout
+
+        while time.time() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:                       # the child let go
+                    chunk = b""
+                if chunk:
+                    output += chunk.decode("utf-8", "replace")
+
+            if during is None and "GOT: exec" in output:
+                during = termios.tcgetattr(master)    # the session, live
+                if typed:
+                    os.write(master, typed.encode())
+                    typed_at = time.time()
+                else:
+                    quit_at = self.quit(master)
+
+            if quit_at is None and typed_at is not None and \
+                    "GOT: " + typed.strip() in output:
+                quit_at = self.quit(master)
+
+            if quit_at is not None and os.waitpid(pid, os.WNOHANG)[0]:
+                reaped = True
+                break
+
+        after = termios.tcgetattr(master)
+        if not reaped:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        os.close(master)
+        return self.Session(before, during, after, output, reaped)
+
+    Session = collections.namedtuple(
+        "Session", "before during after output exited")
+
+    @staticmethod
+    def quit(master):
+        """^D at the prompt, which is how you leave problink.
+
+        Nothing is sent after it on purpose. The window has to come back by
+        itself; needing a keystroke to collect it is the bug below.
+        """
+        os.write(master, b"\x04")
+        return time.time()
+
+    def test_the_session_is_not_in_canonical_mode(self):
+        """ICANON here means problink gets nothing until you press Enter, so
+        its line editor, its history and its Ctrl-C are all dead."""
+        run = self.session()
+        self.assertIsNotNone(run.during, f"never got going:\n{run.output}")
+        self.assertFalse(run.during[3] & termios.ICANON)
+
+    def test_the_terminal_does_not_echo_while_problink_owns_it(self):
+        """The visible half of the bug. Two things drawing the same line, and
+        the one that redraws wins."""
+        run = self.session()
+        self.assertIsNotNone(run.during, f"never got going:\n{run.output}")
+        self.assertFalse(run.during[3] & termios.ECHO)
+
+    def test_what_you_type_is_not_echoed_twice(self):
+        """The same thing from the outside, which is how it was reported."""
+        run = self.session(typed="whoami\n")
+        self.assertIn("GOT: whoami", run.output)
+        self.assertEqual(run.output.count("whoami"), 2,
+                         f"expected one echo and one GOT line:\n{run.output!r}")
+
+    def test_the_window_closes_when_problink_does(self):
+        """It used to not. The feeder was piped into script, so the shell
+        waited for both halves, and the half holding `cat` was blocked on a
+        terminal that never ends -- the window sat there until you pressed a
+        key, which bought you `cat: stdout: Broken pipe` and an exit. Harmless
+        on its own; with the terminal in raw mode it is a window that has
+        stopped echoing and will not leave."""
+        run = self.session()
+        self.assertTrue(run.exited,
+                        f"still running after ^D:\n{run.output}")
+        self.assertNotIn("Broken pipe", run.output)
+
+    def test_the_terminal_is_handed_back_the_way_it_was_lent(self):
+        """A session that exits leaving raw mode on is worse than one that
+        never opened: the shell underneath it stops echoing too, and nothing
+        on screen says why."""
+        run = self.session()
+        self.assertIsNotNone(run.during, f"never got going:\n{run.output}")
+        self.assertTrue(run.after[3] & termios.ECHO)
+        self.assertTrue(run.after[3] & termios.ICANON)
+        self.assertEqual(run.before, run.after)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,9 @@ The six steps, and what each costs to automate:
   the pty's size  script takes it from its own stdin, which here is a pipe, so
                   without this the terminal is 0x0 and problink's line editor
                   divides by the width.
+  raw mode        for the same reason: script would have set it on a terminal
+                  stdin, and without it the ssh pty echoes your keystrokes
+                  and holds them until Enter.
 
 The last two are the awkward ones: they go to problink's own prompt, and
 problink will not read them off a pipe. Handed one it gets as far as loading
@@ -78,29 +81,18 @@ READY = "file descriptors loaded"
 # How long to wait for it before sending regardless, in 0.2s steps.
 READY_TRIES = 150
 
-# (name, has an init script we understand). CH has one, but it needs more than
-# a single exec, so it connects and stops there rather than pretending.
-SUBSYSTEMS = (
-    ("CC", True),
-    ("HT", True),
-    ("IA", True),
-    ("CH", False),
-)
+# All four connect and then run their init. CH used to stop at the connection
+# because its init looked like it needed more than one exec; it does not, and
+# `exec scripts/ch_firmware/init` is the whole of it like the rest.
+SUBSYSTEMS = ("CC", "HT", "IA", "CH")
 
 
 def names():
-    return [name for name, _ in SUBSYSTEMS]
+    return list(SUBSYSTEMS)
 
 
 def known(subsystem):
-    return (subsystem or "").upper() in names()
-
-
-def has_init(subsystem):
-    for name, init in SUBSYSTEMS:
-        if name == (subsystem or "").upper():
-            return init
-    return False
+    return (subsystem or "").upper() in SUBSYSTEMS
 
 
 def device(subsystem):
@@ -114,21 +106,16 @@ def init_script(subsystem):
 
 
 def repl_lines(subsystem):
-    """What gets typed at problink's prompt, in order."""
+    """What gets typed at problink's prompt, in the order it wants them."""
     if not known(subsystem):
         raise ValueError(f"no such subsystem: {subsystem!r}")
-    lines = [f"conn serial {device(subsystem)} {BAUD}"]
-    if has_init(subsystem):
-        lines.append(f"exec {init_script(subsystem)}")
-    return lines
+    return [f"conn serial {device(subsystem)} {BAUD}",
+            f"exec {init_script(subsystem)}"]
 
 
 def remote_script(subsystem):
     """What runs as root on the device."""
     fed = " ".join(shlex.quote(line) for line in repl_lines(subsystem))
-    note = ("" if has_init(subsystem) else
-            f'echo "problink: {subsystem.upper()} connects here; its init is not '
-            f'automated yet -- run it yourself." >&2\n')
     return f"""\
 cd {REPL_DIR} 2>/dev/null || {{
   echo "problink: there is no {REPL_DIR} on this device." >&2
@@ -159,7 +146,7 @@ if [ "$#" -ne 1 ]; then
 fi
 
 echo "problink: using $1"
-{note}
+
 if ! command -v script >/dev/null 2>&1; then
   echo "problink: no 'script' on this device, so the lines below are yours to" >&2
   echo "          paste once the prompt appears." >&2
@@ -170,7 +157,19 @@ fi
 # anything, and a pipe earns it ENOTTY. script gives it a real pty and copies
 # our end into it.
 log="$(mktemp)"
-trap 'rm -f "$log"' EXIT INT TERM
+
+# The feeder runs beside script rather than piped into it, through a fifo.
+# Piped, bash waits for both halves, and the half holding `cat` is blocked on
+# a terminal that will not end -- so quitting problink left the window sitting
+# there, alive but doing nothing, until you pressed a key to earn a
+# `cat: stdout: Broken pipe` and an exit. With the terminal in raw mode that
+# window would not have echoed either, which turns a wart into a dead end.
+fifo="$(mktemp -u)"
+mkfifo "$fifo" 2>/dev/null || {{
+  echo "problink: could not make a fifo to feed the session." >&2
+  exit 1
+}}
+trap 'rm -f "$log" "$fifo"' EXIT INT TERM
 
 # script(1) copies the window size from its own stdin, and ours is a pipe, so
 # the pty comes up 0x0. problink's line editor divides by the width:
@@ -190,6 +189,33 @@ if size="$(stty size < /dev/tty 2>/dev/null)"; then
   if [ "$measured_cols" -gt 0 ] 2>/dev/null; then cols="$measured_cols"; fi
 fi
 
+# The other half of the same problem. When script(1)'s stdin is a terminal it
+# puts that terminal into raw mode for the duration, because it is relaying
+# keystrokes to a program that does its own line editing. Ours is a pipe, so
+# it does not, and nothing else does either -- the thing sitting on the ssh
+# pty is `cat`, which never touches termios. The pty stays as sshd left it:
+#
+#   isig icanon iexten echo
+#
+# ICANON means nothing reaches problink until Enter, so its line editor, its
+# history and its Ctrl-C are all dead. ECHO means the ssh pty draws your
+# keystrokes itself, and problink -- which believes it is the only thing
+# writing to the screen -- wipes them the moment it redraws its prompt. You
+# type, it appears, it vanishes.
+#
+# So set it the way script would have, and put it back on the way out: the
+# shell that called us is owed the terminal it lent.
+if saved_tty="$(stty -g < /dev/tty 2>/dev/null)"; then
+  trap 'stty "$saved_tty" < /dev/tty 2>/dev/null; rm -f "$log" "$fifo"' \
+    EXIT INT TERM
+  stty raw -echo < /dev/tty 2>/dev/null || true
+fi
+
+# A background job does not inherit the shell's stdin -- bash hands it
+# /dev/null -- and the feeder's `cat` is the whole session once the two lines
+# are in. So keep a copy of the real one and give it that.
+exec 3<&0
+
 {{
   # Anything written before problink is listening is swallowed by the pty, so
   # wait for it to say so. script's typescript is the only view of that from
@@ -202,7 +228,14 @@ fi
   done
   printf '%s\\n' {fed}
   cat                       # and the session is yours
-}} | script -q -f -c "stty rows $rows cols $cols; exec '$1' repl" "$log"
+}} <&3 > "$fifo" &
+feeder=$!
+
+script -q -f -c "stty rows $rows cols $cols; exec '$1' repl" "$log" < "$fifo"
+
+# problink has quit, so the feeder's `cat` is reading a terminal nobody wants
+# any more. Without this the shell waits on it and the window hangs.
+kill "$feeder" 2>/dev/null
 """
 
 
@@ -232,7 +265,4 @@ def note(host, subsystem):
            "",
            "  If Problink doesn't pick these up by itself, paste them:"]
     out += [f"      {line}" for line in lines]
-    if not has_init(subsystem):
-        out += ["", f"  {subsystem.upper()}'s init isn't automated yet — "
-                    f"run it yourself once you're connected."]
     return "\n  ".join(out)

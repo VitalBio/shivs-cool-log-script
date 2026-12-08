@@ -209,12 +209,8 @@ class CommandsPage(QWidget):
             btn = QPushButton(name)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setMinimumWidth(96)
-            if problink.has_init(name):
-                btn.setToolTip(f"Connect {problink.device(name)} and run "
-                               f"{problink.init_script(name)}.")
-            else:
-                btn.setToolTip(f"Connect {problink.device(name)}. "
-                               f"{name}'s init isn't automated yet.")
+            btn.setToolTip(f"Connect {problink.device(name)} and run "
+                           f"{problink.init_script(name)}.")
             btn.clicked.connect(lambda _, n=name: self._problink(n))
             row.addWidget(btn)
             self.problink_btns.append(btn)
@@ -241,9 +237,6 @@ class CommandsPage(QWidget):
         box.setText(f"Open a Problink session on {subsystem} at {host}?")
         detail = ("This opens a terminal, becomes root on the device, and runs:"
                   "\n\n    " + "\n    ".join(lines) + "\n")
-        if not problink.has_init(subsystem):
-            detail += (f"\n{subsystem} connects only — its init needs more than "
-                       f"one line and isn't automated yet.\n")
         detail += "\nThe session is yours; close the window when you're done."
         box.setInformativeText(detail)
         box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
