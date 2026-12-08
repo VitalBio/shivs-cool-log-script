@@ -16,12 +16,13 @@ import subprocess
 import sys
 
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+    QVBoxLayout, QWidget)
 from PyQt5.QtCore import Qt
 
 from app_info import APP_TITLE
-from data import commands, config, scripts
+from data import commands, config, scripts, services
 from ui.common import Card, host_label, mono, pill, reveal, small, title
 from ui.runner import ProcRunner
 from ui.theme import AMBER, BORDER, INK, MUTED, SUBTLE
@@ -49,7 +50,7 @@ class DangerDialog(QDialog):
         heading.setWordWrap(True)
         root.addWidget(heading)
 
-        warning = QLabel("This changes data on the device. It cannot be undone.")
+        warning = QLabel(cmd.warning)
         warning.setWordWrap(True)
         warning.setStyleSheet("background:#FBE3E1; color:#A32D2D; border:1px solid #F3C4BF; "
                               "border-radius:8px; padding:10px 12px; font-weight:600;")
@@ -68,7 +69,10 @@ class DangerDialog(QDialog):
                            f"border-radius:8px; padding:10px 12px;")
         root.addWidget(line)
 
-        self.agree = QCheckBox(f"I understand this changes data on {host}")
+        # Not "changes data": the tick has to be true of a service stop as
+        # well as of a delete, and someone ticking a box that misdescribes what
+        # they are doing has confirmed nothing.
+        self.agree = QCheckBox(f"I understand what this does to {host}")
         self.agree.toggled.connect(lambda on: self.run.setEnabled(on))
         root.addWidget(self.agree)
 
@@ -123,6 +127,9 @@ class CommandsPage(QWidget):
         bar.body.addLayout(row)
         root.addWidget(bar)
 
+        self.service_btns = []
+        root.addWidget(self._services_card())
+
         body = QHBoxLayout()
         body.setSpacing(16)
 
@@ -142,6 +149,44 @@ class CommandsPage(QWidget):
         out.body.addWidget(self.console, 1)
         body.addWidget(out, 2)
         root.addLayout(body, 1)
+
+    def _services_card(self):
+        """The five services a fetch reads from, Restart above Stop.
+
+        Deliberately not entries in commands.json: that list is for things
+        somebody chose to add, and these are fixed -- the same five the fetch
+        already knows. They are built as Command objects all the same, so a
+        button here goes down exactly the path a listed command does and there
+        is one answer to "what can this app send to a device".
+        """
+        card = Card("Services",
+                    "Stop or restart what a fetch reads from. Restart also "
+                    "starts a service that is stopped.")
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        grid.setContentsMargins(0, 4, 0, 0)
+
+        for col, (service, cmds) in enumerate(services.all_commands()):
+            name = small(services.short(service), SUBTLE, 11)
+            name.setAlignment(Qt.AlignCenter)
+            grid.addWidget(name, 0, col)
+            for row, (action, cmd) in enumerate(zip(services.ACTIONS, cmds), 1):
+                btn = QPushButton(services.VERB[action])
+                # Red is kept for the one that leaves the device worse off than
+                # it found it. Ten red buttons say nothing; one row of them says
+                # which row to read twice. Both still open the same dialog --
+                # the colour is a signal, the tick-box is the safeguard.
+                if action == services.STOP:
+                    btn.setObjectName("danger")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setToolTip(cmd.description)
+                btn.clicked.connect(lambda _, c=cmd: self._run(c))
+                grid.addWidget(btn, row, col)
+                self.service_btns.append(btn)
+            grid.setColumnStretch(col, 1)
+
+        card.body.addLayout(grid)
+        return card
 
     # ── filling it in ─────────────────────────────────────────────────────────
 
@@ -166,6 +211,8 @@ class CommandsPage(QWidget):
                 w.deleteLater()
 
         host = self.host.currentData()
+        for btn in self.service_btns:
+            btn.setEnabled(bool(host))
         cmds, note = commands.load()
         commands.mark_new(cmds, self.win.cfg)
         allowed = [c for c in cmds if c.allowed_on(host)] if host else cmds

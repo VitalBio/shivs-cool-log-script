@@ -18,22 +18,6 @@
       "command": "db psql -c \"delete from conductor.recovery_state;\"",
       "danger": true,
       "hosts": []
-    },
-    {
-      "id": "conductor-status",
-      "label": "Conductor status",
-      "description": "Is conductor running, and since when?",
-      "command": "systemctl status conductor-integrated.service --no-pager",
-      "danger": false,
-      "hosts": []
-    },
-    {
-      "id": "restart-conductor",
-      "label": "Restart Conductor",
-      "description": "Stops and starts conductor-integrated.service. The instrument is unavailable for a few seconds and anything mid-run is lost.",
-      "command": "sudo systemctl restart conductor-integrated.service",
-      "danger": true,
-      "hosts": []
     }
   ]
 }

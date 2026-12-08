@@ -31,6 +31,13 @@ LOCAL_FILE = os.path.join(scripts.LOG_ROOT, ".gl_commands.json")
 # Not a secret: see the note at the top of this file.
 ADMIN_CODE = "admin"
 
+# The red line in the confirmation. It was fixed text, written for the one
+# command that existed when the dialog was built -- a SQL delete, where both
+# halves of it are true. They are not true of everything: stopping a service
+# changes no data, and Restart puts it back. A warning that overstates is read
+# past, and then the one that doesn't is read past too.
+DEFAULT_WARNING = "This changes data on the device. It cannot be undone."
+
 
 def check_code(entered):
     return (entered or "").strip().lower() == ADMIN_CODE
@@ -55,6 +62,7 @@ class Command:
         self.description = str(rec.get("description") or "")
         self.command     = str(rec.get("command") or "")
         self.danger      = bool(rec.get("danger"))
+        self.warning     = str(rec.get("warning") or DEFAULT_WARNING)
         self.hosts       = [str(h) for h in rec.get("hosts") or []]
         self.shared      = shared          # from the app, or added on this Mac
         self.is_new      = False           # set by mark_new(), for the badge
@@ -95,7 +103,8 @@ def _read(path):
 
 
 def _fingerprint(cmd):
-    return (cmd.id, cmd.label, cmd.description, cmd.command, cmd.danger, tuple(cmd.hosts))
+    return (cmd.id, cmd.label, cmd.description, cmd.command, cmd.danger,
+            cmd.warning, tuple(cmd.hosts))
 
 
 def _digest(cmd):
