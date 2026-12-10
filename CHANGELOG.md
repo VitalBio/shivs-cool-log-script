@@ -5,6 +5,20 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.6.0
+
+**Double-click a run in History to open it in Finder.**
+
+The row did nothing before. Everything in the detail card was already a
+button away, but double-clicking the run is the first thing anyone tries.
+
+- It **opens** the folder, so you are looking at the log files. **Show in
+  Finder** beside it still points *at* the run — the parent window with the
+  folder selected — which is the one you want when the question is where the
+  logs went rather than what is in them.
+- A run whose folder has since been cleaned up says so instead of opening
+  nothing.
+
 ## v3.5.1
 
 **You can type in the Problink session now.**
