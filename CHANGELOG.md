@@ -5,6 +5,26 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.6.1
+
+**Rename a run in History.**
+
+What you called a run was a guess made before you had read any of it, and it
+is usually wrong by the time the run matters. **Rename…**, under *Show in
+Finder*, changes the label and nothing else — the timestamp, the window, the
+device, the folder and the files all stay exactly as they were.
+
+- **It works on runs whose logs have been cleaned up.** The row is all that
+  is left of one of those, which is when a good label is worth the most.
+- **Labels keep to the same rule the fetch script uses** — letters, numbers,
+  `.`, `-`, `_` — because re-downloading a run hands its label back to the
+  script, which puts it in every log filename. `tip lost` becomes `tip_lost`.
+  A name with nothing usable left in it is refused rather than quietly
+  wiping the one you had.
+- You stay on the run you renamed instead of being dropped back to nothing.
+
+**The buttons on the detail card no longer get squashed** in a short window.
+
 ## v3.6.0
 
 **Double-click a run in History to open it in Finder.**
