@@ -366,7 +366,11 @@ def vline():
 # ── the Finder ────────────────────────────────────────────────────────────────
 
 def reveal(path):
-    """Show a file or folder in Finder, so "where did it go" is one click."""
+    """Show a file or folder in Finder, so "where did it go" is one click.
+
+    This points *at* the thing: the parent window opens with it selected.
+    To see what is inside a folder, use open_folder.
+    """
     if not path or not os.path.exists(path):
         return False
     try:
@@ -376,6 +380,27 @@ def reveal(path):
             subprocess.Popen(["explorer", "/select,", path])
         else:
             subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    except OSError:
+        return False
+    return True
+
+
+def open_folder(path):
+    """Open a folder in Finder, showing what is in it.
+
+    The other half of reveal. Double-clicking a run means "let me at the
+    logs", and a Finder window with the run selected but shut is an extra
+    double-click away from that.
+    """
+    if not path or not os.path.isdir(path):
+        return False
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        elif os.name == "nt":
+            subprocess.Popen(["explorer", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
     except OSError:
         return False
     return True

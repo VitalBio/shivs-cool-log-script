@@ -19,8 +19,8 @@ from app_info import APP_TITLE
 from data import archive, history, scripts
 from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
                        TwoLineDelegate, attachment_label, driver_label, hline,
-                       host_label, human_size, make_table, mono, natural, reset_rows,
-                       reveal, search_box, small, title)
+                       host_label, human_size, make_table, mono, natural,
+                       open_folder, reset_rows, reveal, search_box, small, title)
 from ui.runner import ProcRunner
 from ui.steps import OutputTail, StepFeed
 from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, RED, SUBTLE
@@ -191,6 +191,7 @@ class HistoryPage(QWidget):
         self.table.setItemDelegateForColumn(1, self.two_line)
         self.table.setItemDelegateForColumn(3, self.pills)
         self.table.itemSelectionChanged.connect(self._show_detail)
+        self.table.itemDoubleClicked.connect(self._open_folder)
         card.body.addWidget(self.table)
         self.empty = small("", MUTED, 12)
         self.empty.setAlignment(Qt.AlignCenter)
@@ -435,6 +436,15 @@ class HistoryPage(QWidget):
         run = self._selected()
         if run and not reveal(run.path()):
             QMessageBox.information(self, APP_TITLE, "That folder isn't on this Mac any more.")
+
+    def _open_folder(self, _item=None):
+        """Double-clicking a run opens it, the way double-clicking a folder
+        does. The button beside it reveals where the folder lives; this is
+        the one you want when you are after the logs themselves."""
+        run = self._selected()
+        if run and not open_folder(run.path()):
+            QMessageBox.information(self, APP_TITLE,
+                                    "That folder isn't on this Mac any more.")
 
     def _attach(self):
         run = self._selected()
