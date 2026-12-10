@@ -44,6 +44,8 @@ class HistoryPage(QWidget):
         # window is closed.
         self.day = date.today()
         self.shown = []
+        # A run folder to re-select after the next rebuild; see _restore_selection.
+        self._keep = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -227,6 +229,9 @@ class HistoryPage(QWidget):
         self.open_btn = QPushButton("Show in Finder")
         self.open_btn.clicked.connect(self._reveal)
         buttons.addWidget(self.open_btn)
+        self.rename_btn = QPushButton("Rename…")
+        self.rename_btn.clicked.connect(self._rename)
+        buttons.addWidget(self.rename_btn)
         self.analyze_btn = QPushButton("Analyze…")
         self.analyze_btn.clicked.connect(self._analyze)
         buttons.addWidget(self.analyze_btn)
@@ -237,6 +242,14 @@ class HistoryPage(QWidget):
         self.stop_btn.clicked.connect(self.runner.stop)
         self.stop_btn.hide()
         buttons.addWidget(self.stop_btn)
+
+        # A floor, because the column is now five buttons tall and the card
+        # under a 700px window is not. Without one the layout takes the space
+        # out of the buttons -- 16px high, labels crushed to a smear -- rather
+        # than out of the table above, which is the thing that scrolls.
+        for btn in (self.replay_btn, self.open_btn, self.rename_btn,
+                    self.analyze_btn, self.jira_btn, self.stop_btn):
+            btn.setMinimumHeight(btn.sizeHint().height())
         top.addLayout(buttons, 0)
         card.body.addLayout(top)
 
@@ -297,6 +310,10 @@ class HistoryPage(QWidget):
         self.open_btn.setEnabled(on)
         self.analyze_btn.setEnabled(on)
         self.jira_btn.setEnabled(on and scripts.jira_ready())
+        # Not gated on the files. The nickname lives in the history record,
+        # and a run whose logs have been cleaned up is exactly the one you
+        # want to label, because its row is all that is left of it.
+        self.rename_btn.setEnabled(on)
 
     # ── filling it in ─────────────────────────────────────────────────────────
 
@@ -358,6 +375,7 @@ class HistoryPage(QWidget):
                 files = "deleted"
             self.table.setItem(row, 4, SortItem(files, key=run.size() if run.exists() else -1))
         self.table.setSortingEnabled(True)
+        self._restore_selection()
 
         self.empty.setVisible(not runs)
         self.table.setVisible(bool(runs))
@@ -374,6 +392,26 @@ class HistoryPage(QWidget):
         self._show_detail()
 
     # ── the selected run ──────────────────────────────────────────────────────
+
+    def _restore_selection(self):
+        """Land back on the row we were on, after a rebuild that was our idea.
+
+        Renaming a run reloads the history and redraws the table from nothing,
+        so the row deselects and the detail card empties -- which reads as the
+        rename having thrown you out of the run rather than relabelled it.
+
+        Only honoured once, and only when something asked for it: a reload
+        that happens for its own reasons should not drag the selection around.
+        """
+        wanted, self._keep = self._keep, None
+        if not wanted:
+            return
+        for row in range(self.table.rowCount()):
+            cell = self.table.item(row, 0)
+            if cell and cell.data(Qt.UserRole) == wanted:
+                self.table.selectRow(row)
+                self.table.scrollToItem(cell)
+                return
 
     def _selected(self):
         row = self.table.currentRow()
@@ -436,6 +474,37 @@ class HistoryPage(QWidget):
         run = self._selected()
         if run and not reveal(run.path()):
             QMessageBox.information(self, APP_TITLE, "That folder isn't on this Mac any more.")
+
+    def _rename(self):
+        """Change what a run is called. Nothing else about it moves.
+
+        The nickname is the only part of a run worth editing afterwards: the
+        timestamp, the window and the device are what the run is, and the
+        folder on disk is named after them. Usually this is because what the
+        run turned out to show is not what you went looking for.
+        """
+        run = self._selected()
+        if not run:
+            return
+        from PyQt5.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getText(
+            self, "Rename this run",
+            "Label for this run (letters, numbers, . - _):", text=run.nick)
+        if not ok:
+            return
+        wanted = text.strip()
+        cleaned = history.clean_nick(wanted)
+        if cleaned == run.nick:
+            return                      # nothing to write, nothing to reload
+        if wanted and not cleaned:
+            QMessageBox.information(
+                self, APP_TITLE,
+                "That leaves nothing to label it with. Use letters, numbers, "
+                "a dot, a dash or an underscore.")
+            return
+        history.set_nick(run.run_dir, cleaned)
+        self._keep = run.run_dir
+        self.win.reload_history()
 
     def _open_folder(self, _item=None):
         """Double-clicking a run opens it, the way double-clicking a folder

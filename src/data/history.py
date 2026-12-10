@@ -337,6 +337,39 @@ def set_ticket(run_dir, key):
              "run_dir": run_dir, "ticket": key})
 
 
+# What a nickname is allowed to be. The fetch script pastes it into every log
+# filename, so it keeps to this set -- and a nickname typed here can end up
+# there too, because re-downloading a run hands its nickname back to the
+# script. One rule in one place, rather than two that agree until they don't.
+NICK_OK = re.compile(r"[^A-Za-z0-9._-]")
+NICK_MAX = 60
+
+
+def clean_nick(text):
+    """A nickname the fetch script would also accept."""
+    return NICK_OK.sub("_", (text or "").strip())[:NICK_MAX].strip("_")
+
+
+def set_nick(run_dir, nickname):
+    """Rename a run's label. Nothing else about the run changes.
+
+    The timestamp, the window, the device and the folder on disk are what the
+    run *is*; the nickname is what you called it, and it is the only part of a
+    run worth being able to change afterwards -- usually because what the run
+    turned out to show is not what you went looking for.
+
+    Appended like every other change here. Two processes write this file --
+    this app and `gl` in a terminal -- so rewriting it to edit one field is a
+    good way to lose a run that was recorded while we were busy.
+    """
+    if not run_dir:
+        return ""
+    nickname = clean_nick(nickname)
+    _append({"kind": "nick", "at": datetime.now().strftime(ISO_FMT),
+             "run_dir": run_dir, "nick": nickname})
+    return nickname
+
+
 def _read_lines():
     try:
         with open(HISTORY_FILE) as fh:
@@ -354,7 +387,7 @@ def _read_lines():
 
 def load():
     """Every run, newest first, with its ticket folded in."""
-    runs, tickets, covers = {}, {}, {}
+    runs, tickets, covers, nicks = {}, {}, {}, {}
     for rec in _read_lines():
         kind = rec.get("kind", "run")
         key = rec.get("run_dir") or rec.get("id")
@@ -374,11 +407,17 @@ def load():
                     tickets[key].append(found)
         elif kind == "coverage":
             covers[key] = (rec.get("first", ""), rec.get("last", ""))
+        elif kind == "nick":
+            # Stored even when empty: clearing a nickname is a rename too, and
+            # `nicks.get(key) or rec["nick"]` would quietly undo it.
+            nicks[key] = rec.get("nick", "")
         else:
             runs[key] = rec            # a later line for the same run wins
     out = []
     for key, rec in runs.items():
         rec = dict(rec, ticket=", ".join(tickets.get(key, [])))
+        if key in nicks:
+            rec["nick"] = nicks[key]       # the last rename wins
         if key in covers:
             rec["cover"] = covers[key]
         out.append(Run(rec))
