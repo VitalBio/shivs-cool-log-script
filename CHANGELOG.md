@@ -5,6 +5,25 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.6.2
+
+**Click a Jira key to open the ticket.**
+
+A key shown in the app was text. The ticket was one hop away and the way to
+get there was to read the key off the screen and type it into a browser.
+
+- **The pill in the History table.** The pill itself is the link, not the
+  whole cell — clicking the empty part of that column to select a row
+  shouldn't launch a browser. The cursor turns into a hand over the pill.
+- **The ticket on the detail card**, as a link that looks like one. If a run
+  is attached to more than one ticket, all of them are listed; the pill
+  opens the first.
+- **The line after you post a comment**, which already carried the link to
+  the comment it had just written — as text to retype.
+
+Needs your Jira site set up in Settings; without it the keys are still shown,
+just not linked.
+
 ## v3.6.1
 
 **Rename a run in History.**
