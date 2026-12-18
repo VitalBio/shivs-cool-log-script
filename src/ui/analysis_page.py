@@ -12,6 +12,7 @@ The run comes from wherever the user was: History's Analyze button, or the one
 next to Open folder after a fetch. Both land here with the run already chosen.
 """
 
+import html
 import os
 import time
 
@@ -289,6 +290,11 @@ class AnalysisPage(QWidget):
         self.subject_sub = QLabel("")
         self.subject_sub.setStyleSheet(f"color:{SUBTLE}; font-size:12px;")
         self.subject_sub.setWordWrap(True)
+        # It names the run's ticket, and a QLabel will happily render a link
+        # it has not been told to open -- which looks exactly like the bug
+        # this was meant to fix.
+        self.subject_sub.setOpenExternalLinks(True)
+        self.subject_sub.setTextInteractionFlags(Qt.TextBrowserInteraction)
         card.body.addWidget(self.subject_sub)
 
         card.body.addSpacing(4)
@@ -345,6 +351,10 @@ class AnalysisPage(QWidget):
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color:{SUBTLE}; font-size:12px;")
+        # The line that says a comment went up carries the link to it, and a
+        # URL you have to retype is not a link.
+        self.note.setOpenExternalLinks(True)
+        self.note.setTextInteractionFlags(Qt.TextBrowserInteraction)
         card.body.addWidget(self.note)
 
         self.view = QTextBrowser()
@@ -449,9 +459,11 @@ class AnalysisPage(QWidget):
             return
         self.subject.setText(f"{host_label(run.host or '?')}  ·  "
                              f"{os.path.basename(run.run_dir)}")
+        # This line is rich text as soon as the ticket in it is a link, so
+        # every other piece of it is escaped rather than assumed harmless.
         bits = []
         if run.ticket:
-            bits.append(f"on {run.ticket}")
+            bits.append("on " + jira.linked_keys(run.ticket))
             if not self.ticket.text().strip():
                 # A run can be attached to more than one ticket, and History
                 # hands them over as one comma-separated string. The box takes
@@ -459,12 +471,12 @@ class AnalysisPage(QWidget):
                 keys = jira.keys_from(run.ticket)
                 self.ticket.setText(keys[0] if keys else run.ticket)
         if run.exists():
-            bits.append(f"{len(run.files())} logs")
+            bits.append(html.escape(f"{len(run.files())} logs"))
             if run.compressed():
-                bits.append("compressed — it will be read as it is, "
-                            "nothing is unpacked")
+                bits.append(html.escape("compressed — it will be read as it "
+                                        "is, nothing is unpacked"))
         else:
-            bits.append("the folder is gone from this Mac")
+            bits.append(html.escape("the folder is gone from this Mac"))
         self.subject_sub.setText("  ·  ".join(bits))
         self._show_empty()
         if start and run.exists():
@@ -636,7 +648,9 @@ class AnalysisPage(QWidget):
         self._posting = False
         self._set_enabled()
         if ok:
-            self.note.setText(f"Posted to {self.issue.key}. {detail}")
+            where = (f'<a href="{detail}">{detail}</a>'
+                     if detail.startswith("http") else html.escape(detail))
+            self.note.setText(f"Posted to {html.escape(self.issue.key)}. {where}")
             self.win.toast.show_message(f"Posted to {self.issue.key}")
         else:
             self.note.setText(f"Not posted: {detail}")

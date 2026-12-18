@@ -12,11 +12,12 @@ from datetime import date
 from PyQt5.QtWidgets import (
     QCalendarWidget, QComboBox, QHBoxLayout, QMessageBox, QPushButton, QVBoxLayout,
     QWidget)
-from PyQt5.QtCore import QDate, Qt, QTimer
-from PyQt5.QtGui import QBrush, QColor, QTextCharFormat
+from PyQt5.QtCore import QDate, QEvent, Qt, QTimer, QUrl
+from PyQt5.QtGui import (QBrush, QColor, QDesktopServices,
+                         QTextCharFormat)
 
 from app_info import APP_TITLE
-from data import archive, history, scripts
+from data import archive, history, scripts, ticket as jira
 from ui.common import (Card, PILL_ROLE, PillDelegate, SortItem, SUB_ROLE, TOP_ROLE,
                        TwoLineDelegate, attachment_label, driver_label, hline,
                        host_label, human_size, make_table, mono, natural,
@@ -27,6 +28,10 @@ from ui.theme import ACCENT, ACCENT_SOFT, INK, MUTED, RED, SUBTLE
 from ui.widgets import PageHeader, StepBar
 
 ALL_HOSTS = "All devices"
+
+# The columns the table is built from, by name, because two of them are now
+# read back by number as well as written by one.
+WHEN, DEVICE, WINDOW, TICKET, FILES = range(5)
 
 
 class HistoryPage(QWidget):
@@ -190,10 +195,15 @@ class HistoryPage(QWidget):
         # Painted, not built: see the delegates in ui.common.
         self.two_line = TwoLineDelegate(self.table)
         self.pills = PillDelegate(self.table)
-        self.table.setItemDelegateForColumn(1, self.two_line)
-        self.table.setItemDelegateForColumn(3, self.pills)
+        self.table.setItemDelegateForColumn(DEVICE, self.two_line)
+        self.table.setItemDelegateForColumn(TICKET, self.pills)
         self.table.itemSelectionChanged.connect(self._show_detail)
         self.table.itemDoubleClicked.connect(self._open_folder)
+        # The Jira pill is a link. Mouse tracking so the cursor can say so
+        # before you click, rather than after.
+        self.table.setMouseTracking(True)
+        self.table.viewport().installEventFilter(self)
+        self._in_double_click = False
         card.body.addWidget(self.table)
         self.empty = small("", MUTED, 12)
         self.empty.setAlignment(Qt.AlignCenter)
@@ -213,9 +223,18 @@ class HistoryPage(QWidget):
         self.d_title = title("Nothing selected", 15)
         self.d_where = mono("", MUTED, 12)
         self.d_window = small("", MUTED, 12)
+        # The ticket, as a link you can actually see is one. The pill in the
+        # table is clickable too, but a pill does not look like a link, and
+        # nobody tries clicking one to find out.
+        self.d_ticket = small("", MUTED, 12)
+        self.d_ticket.setOpenExternalLinks(True)
+        self.d_ticket.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.d_ticket.setCursor(Qt.PointingHandCursor)
+        self.d_ticket.hide()
         self.d_note = small("", MUTED, 12)
         self.d_note.setWordWrap(True)
-        for w in (self.d_title, self.d_where, self.d_window, self.d_note):
+        for w in (self.d_title, self.d_where, self.d_window, self.d_ticket,
+                  self.d_note):
             text.addWidget(w)
         top.addLayout(text, 1)
 
@@ -352,28 +371,28 @@ class HistoryPage(QWidget):
         reset_rows(self.table, len(runs))
         for row, run in enumerate(runs):
             label, detail = run.describe_window()
-            self.table.setItem(row, 0, SortItem(run.at.strftime("%b %-d  %H:%M"),
+            self.table.setItem(row, WHEN, SortItem(run.at.strftime("%b %-d  %H:%M"),
                                                 key=run.at.timestamp()))
-            self.table.item(row, 0).setData(Qt.UserRole, run.run_dir)
+            self.table.item(row, WHEN).setData(Qt.UserRole, run.run_dir)
             sub = run.type or "—"
             if run.nick:
                 sub += f"  ·  {run.nick}"
             device = SortItem("", key=natural(run.host))
             device.setData(TOP_ROLE, host_label(run.host) or "?")
             device.setData(SUB_ROLE, sub)
-            self.table.setItem(row, 1, device)
-            self.table.setItem(row, 2, SortItem(detail, key=detail))
+            self.table.setItem(row, DEVICE, device)
+            self.table.setItem(row, WINDOW, SortItem(detail, key=detail))
             ticket = SortItem("—" if not run.ticket else "",
                               key=natural(run.ticket) if run.ticket else ["\uffff"])
             ticket.setData(PILL_ROLE, run.ticket or "")
-            self.table.setItem(row, 3, ticket)
+            self.table.setItem(row, TICKET, ticket)
             if run.exists():
                 files = f"{len(run.files())} · {human_size(run.size())}"
                 if run.compressed():
                     files += "  ↓"           # gzipped; the detail panel says so
             else:
                 files = "deleted"
-            self.table.setItem(row, 4, SortItem(files, key=run.size() if run.exists() else -1))
+            self.table.setItem(row, FILES, SortItem(files, key=run.size() if run.exists() else -1))
         self.table.setSortingEnabled(True)
         self._restore_selection()
 
@@ -391,6 +410,67 @@ class HistoryPage(QWidget):
                 self.empty.setText("No runs match that.")
         self._show_detail()
 
+    # ── the Jira pill, which is a link ────────────────────────────────────────
+
+    def eventFilter(self, obj, event):
+        """Open the ticket when its pill is clicked, and say so on hover.
+
+        A delegate paints the pill, so there is no widget underneath it to
+        take a click -- the table's viewport is the only thing that sees one.
+        """
+        if obj is self.table.viewport():
+            kind = event.type()
+            if kind == QEvent.MouseMove:
+                self.table.viewport().setCursor(
+                    Qt.PointingHandCursor if self._ticket_link_at(event.pos())
+                    else Qt.ArrowCursor)
+            elif kind == QEvent.MouseButtonDblClick:
+                # Two clicks on one link is still one link. Swallowing this
+                # also keeps the double-click from opening Finder, which is
+                # not what you were pointing at.
+                if self._ticket_link_at(event.pos()):
+                    self._in_double_click = True
+                    return True
+            elif kind == QEvent.MouseButtonRelease:
+                if self._in_double_click:
+                    self._in_double_click = False
+                    return False
+                if event.button() == Qt.LeftButton:
+                    url = self._ticket_link_at(event.pos())
+                    if url:
+                        QDesktopServices.openUrl(QUrl(url))
+        return super().eventFilter(obj, event)
+
+    def _show_ticket_link(self, run):
+        """The run's tickets, linked, or nothing at all.
+
+        Nothing rather than "no ticket": a run without one is the normal
+        case, and a line saying so on every other row is noise.
+        """
+        links = jira.linked_keys(run.ticket or "")
+        if not links:
+            self.d_ticket.hide()
+            return
+        self.d_ticket.setText("On " + links)
+        self.d_ticket.show()
+
+    def _ticket_link_at(self, pos):
+        """The ticket URL under `pos`, or "" -- the pill only, not the cell.
+
+        The cell is most of a column wide and the pill is a word; treating
+        the whole cell as the link would open a browser every time somebody
+        clicked that part of a row to select it.
+        """
+        index = self.table.indexAt(pos)
+        if not index.isValid() or index.column() != TICKET:
+            return ""
+        key = index.data(PILL_ROLE)
+        if not key:
+            return ""
+        rect = PillDelegate.pill_rect(self.table.visualRect(index), key,
+                                      self.table.font())
+        return jira.browse_url(key) if rect.contains(pos) else ""
+
     # ── the selected run ──────────────────────────────────────────────────────
 
     def _restore_selection(self):
@@ -407,7 +487,7 @@ class HistoryPage(QWidget):
         if not wanted:
             return
         for row in range(self.table.rowCount()):
-            cell = self.table.item(row, 0)
+            cell = self.table.item(row, WHEN)
             if cell and cell.data(Qt.UserRole) == wanted:
                 self.table.selectRow(row)
                 self.table.scrollToItem(cell)
@@ -415,7 +495,7 @@ class HistoryPage(QWidget):
 
     def _selected(self):
         row = self.table.currentRow()
-        cell = self.table.item(row, 0) if row >= 0 else None
+        cell = self.table.item(row, WHEN) if row >= 0 else None
         run_dir = cell.data(Qt.UserRole) if cell else None
         return next((r for r in self.shown if r.run_dir == run_dir), None)
 
@@ -428,6 +508,7 @@ class HistoryPage(QWidget):
             self.d_where.setText("")
             self.d_window.setText("Pick a row to re-download it, open it, or attach it to a ticket.")
             self.d_note.setText("")
+            self.d_ticket.hide()
             self._set_detail_enabled(False)
             return
 
@@ -460,6 +541,7 @@ class HistoryPage(QWidget):
             notes.append("The folder is gone, but the window is remembered — "
                          "re-downloading pulls it again from the device.")
         self.d_note.setText("  ".join(notes))
+        self._show_ticket_link(run)
         self._set_detail_enabled(True, can_replay=bool(run.host))
         self.open_btn.setEnabled(run.exists())
         self.analyze_btn.setEnabled(run.exists())

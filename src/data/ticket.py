@@ -395,6 +395,41 @@ def conf():
     return site, email
 
 
+def browse_url(key_or_link):
+    """Where an issue lives in a browser, or "" if we cannot say.
+
+    Takes a key or anything a key can be read out of, so the same call works
+    on `V1P-6049`, on a pasted link, and on the comma-joined string a run
+    carries when it has been attached to more than one ticket -- the first
+    key wins there, because one click cannot open two pages.
+
+    The site is stored bare (`vitalbio.atlassian.net`), but it is typed by
+    hand in Settings, and a pasted one arrives with a scheme and a trailing
+    slash on it. Both are tidied here rather than trusted: this string ends
+    up in a browser, and `https://https://...` just fails quietly.
+    """
+    key = key_from(key_or_link)
+    site, _ = conf()
+    site = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", (site or "").strip())
+    site = site.strip("/").split("/")[0]
+    return f"https://{site}/browse/{key}" if site and key else ""
+
+
+def linked_keys(text, joiner=", "):
+    """Every key in `text` as an HTML link, for a label that renders them.
+
+    A key with nowhere to point -- no Jira site set up yet -- is still worth
+    showing, so it comes back as escaped text rather than being dropped.
+    """
+    import html as _html
+    out = []
+    for key in keys_from(text or ""):
+        url = browse_url(key)
+        out.append(f'<a href="{_html.escape(url, quote=True)}">{_html.escape(key)}</a>'
+                   if url else _html.escape(key))
+    return joiner.join(out)
+
+
 def ready():
     site, email = conf()
     return bool(site and email and os.path.exists(TOKEN_FILE))

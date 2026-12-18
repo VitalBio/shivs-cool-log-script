@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
     QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 from PyQt5.QtCore import QObject, QRect, QRunnable, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPainter
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter
 
 from ui.theme import BORDER, INK, MUTED, PILLS
 
@@ -277,6 +277,28 @@ class TwoLineDelegate(QStyledItemDelegate):
 class PillDelegate(QStyledItemDelegate):
     """A rounded status label in a cell, e.g. a Jira key. Plain text when empty."""
 
+    HEIGHT = 22
+
+    @staticmethod
+    def pill_font(base):
+        bold = QFont(base)
+        bold.setBold(True)
+        bold.setPointSizeF(max(8.0, base.pointSizeF() - 1))
+        return bold
+
+    @classmethod
+    def pill_rect(cls, cell, text, base_font):
+        """Where the pill sits inside `cell`.
+
+        Worked out here rather than in paint() because the Jira pill is also
+        a link, and a hit test that re-derives the geometry is a hit test
+        that drifts away from the thing on screen.
+        """
+        width = min(QFontMetrics(cls.pill_font(base_font)).horizontalAdvance(text) + 18,
+                    max(24, cell.width() - 16))
+        return QRect(cell.x() + 8, cell.y() + (cell.height() - cls.HEIGHT) // 2,
+                     width, cls.HEIGHT)
+
     def paint(self, painter, option, index):
         _draw_row_background(painter, option, index, self)
         text = index.data(PILL_ROLE)
@@ -289,14 +311,8 @@ class PillDelegate(QStyledItemDelegate):
             return
         bg, fg = PILLS["info"]
         painter.setRenderHint(QPainter.Antialiasing, True)
-        bold = QFont(option.font)
-        bold.setBold(True)
-        bold.setPointSizeF(max(8.0, option.font.pointSizeF() - 1))
-        painter.setFont(bold)
-        width = min(painter.fontMetrics().horizontalAdvance(text) + 18,
-                    max(24, option.rect.width() - 16))
-        box = QRect(option.rect.x() + 8, option.rect.y() + (option.rect.height() - 22) // 2,
-                    width, 22)
+        painter.setFont(self.pill_font(option.font))
+        box = self.pill_rect(option.rect, text, option.font)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(bg))
         painter.drawRoundedRect(box, 11, 11)
