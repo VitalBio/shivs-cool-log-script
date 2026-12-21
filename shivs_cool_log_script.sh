@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VERSION: 3.6.2      (one number across all three scripts and the app)
+# VERSION: 3.7.0      (one number across all three scripts and the app)
 set -euo pipefail
 shopt -s nullglob
 

@@ -5,6 +5,36 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.7.0
+
+**Keep what you just watched go past.**
+
+The Live page followed the journal and saved none of it. If something
+interesting went by, the way to keep it was to notice in time, work out when
+it started, go to Fetch and type that window in by hand.
+
+**Save session**, next to *Start*, does that for you. It's lit as soon as a
+session begins and says how long it covers — *Save session (42 min)*. Press it
+and the window you've been watching lands with your other runs, so History,
+Analysis and the Jira upload treat it like any other fetch.
+
+- **It saves what happened, not what you saw.** The pane keeps its last few
+  thousand lines and drops the rest, and the filter box throws away the lines
+  it hides. Writing the pane out would quietly lose both. Instead it re-reads
+  the device's journal for those timings, so you get the whole window —
+  filter or no filter, however long you left it running.
+- **Every service, not just conductor.** The pane is one journal; the save
+  covers what the device type covers. Whatever else was going on during those
+  minutes is usually why you're looking.
+- **Stopping ends the window.** Stop, go to lunch, save when you get back,
+  and you get the session — not the session plus the lunch.
+- **The follow keeps running** while it saves. You asked to keep what you're
+  watching, not to stop watching it.
+
+It's a fetch, so it takes as long as a fetch of that length takes, and it
+needs the device reachable — if you've since walked out of the building, the
+window is gone.
+
 ## v3.6.2
 
 **Click a Jira key to open the ticket.**

@@ -160,12 +160,17 @@ class MainWindow(QMainWindow):
             self.toast.show_message(self.toast.text(), self.toast.timer.remainingTime())
 
     def closeEvent(self, e):
-        """Don't leave an ssh running after the window is gone."""
+        """Don't leave an ssh running after the window is gone.
+
+        Every ProcRunner a page owns, not just one called `runner`: the Live
+        page has a second for saving a session, and a page that grows a third
+        shouldn't have to remember to come back here and say so.
+        """
         self._closing = True      # a compaction in flight stops between runs
         for page in self.pages.values():
-            runner = getattr(page, "runner", None)
-            if runner is not None:
-                runner.stop()
+            for owned in vars(page).values():
+                if isinstance(owned, ProcRunner):
+                    owned.stop()
         self.jira.stop()
         super().closeEvent(e)
 

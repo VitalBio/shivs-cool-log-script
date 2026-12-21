@@ -2,7 +2,11 @@
 The Live page: conductor's journal as it happens.
 
 This is `gl <host>` and nothing else — the same follow the command line does,
-with a Stop button instead of Ctrl-C. Nothing is saved; use Fetch for that.
+with a Stop button instead of Ctrl-C. What streams through here is not saved.
+
+"Save session" saves it anyway, by fetching rather than by transcribing. See
+save_session: what this pane shows is routinely less than what happened, so
+writing the pane out would be a save that quietly loses lines.
 
 "Open in Terminal" hands the same command to Terminal.app and stops the one in
 here. A real terminal has things this pane doesn't: scrollback you keep, find,
@@ -13,15 +17,17 @@ import os
 import shlex
 import subprocess
 import sys
+from datetime import datetime
 
 from PyQt5.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton,
     QVBoxLayout, QWidget)
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QThreadPool
 
 from app_info import APP_TITLE
-from data import config, scripts
-from ui.common import Card, host_label, mono, small
+from data import config, history, scripts
+from ui.common import (Card, Task, host_label, human_size, mono, reveal,
+                       small)
 from ui.runner import ProcRunner
 from ui.theme import MUTED, SUBTLE
 from ui.widgets import Console, PageHeader
@@ -36,6 +42,17 @@ class LivePage(QWidget):
         self.runner.output.connect(self._on_output)
         self.runner.finished.connect(self._finished)
         self._partial = ""          # output can arrive mid-line; hold the tail back
+
+        # Saving is a second process, not this one: a fetch of the window the
+        # session covered. It runs while the follow keeps going.
+        self.saver = ProcRunner(self)
+        self.saver.finished.connect(self._saved)
+        self._started = None        # when the current or last session began
+        self._ended = None          # and when it stopped; None while it runs
+        self._session_host = ""     # the device it is following, held across
+        self._session_type = ""     # a change of the picker mid-session
+        self._saved_path = ""
+        self._tasks = set()         # Task sets autoDelete(False): hold the ref
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 22)
@@ -61,6 +78,13 @@ class LivePage(QWidget):
                                      "where Ctrl-C and scrollback work as usual.")
         self.terminal_btn.clicked.connect(self.open_in_terminal)
         row.addWidget(self.terminal_btn)
+        self.save_btn = QPushButton("Save session")
+        self.save_btn.setToolTip(
+            "Fetch everything this device logged while you were watching, "
+            "and keep it with your other runs.")
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self.save_session)
+        row.addWidget(self.save_btn)
         self.start_btn = QPushButton("Start")
         self.start_btn.setObjectName("primary")
         self.start_btn.setCursor(Qt.PointingHandCursor)
@@ -78,6 +102,16 @@ class LivePage(QWidget):
         self.wrap.toggled.connect(self._set_wrap)
         under.addWidget(self.wrap)
         bar.body.addLayout(under)
+
+        saved_row = QHBoxLayout()
+        saved_row.setSpacing(10)
+        self.saved = small("", MUTED, 12)
+        saved_row.addWidget(self.saved, 1)
+        self.reveal_btn = QPushButton("Show in Finder")
+        self.reveal_btn.hide()
+        self.reveal_btn.clicked.connect(lambda: reveal(self._saved_path))
+        saved_row.addWidget(self.reveal_btn)
+        bar.body.addLayout(saved_row)
         root.addWidget(bar)
 
         card = Card("conductor-integrated.service",
@@ -147,6 +181,19 @@ class LivePage(QWidget):
         if not host:
             return
         argv, pretty = scripts.follow_command(host)
+        # The session is pinned to the device it started on. Changing the
+        # picker while it runs changes what Start would follow next, not what
+        # this session covered, and saving the wrong device's journal because
+        # someone browsed the list would be a quiet way to lose an hour.
+        self._started = datetime.now()
+        self._ended = None
+        self._session_host = host
+        self._session_type = ""
+        self._saved_path = ""
+        self.saved.setText("")
+        self.reveal_btn.hide()
+        self._resolve_type(host)
+        self._update_save()
         self.console.clear()
         self._partial = ""
         self.console.append_text(f"$ {pretty}\n\n")
@@ -156,6 +203,10 @@ class LivePage(QWidget):
         self.runner.start(argv)
 
     def _finished(self, code, _run_dir):
+        # Stopping ends the window. Saving afterwards grabs the session, not
+        # the session plus however long the window then sat there.
+        self._ended = datetime.now()
+        self._update_save()
         if self._partial:                       # whatever didn't end in a newline
             self._on_output("\n")
         self.console.flush()
@@ -165,6 +216,118 @@ class LivePage(QWidget):
 
     def stop(self):
         self.runner.stop()
+
+    # ── saving what went past ─────────────────────────────────────────────────
+
+    def _resolve_type(self, host):
+        """Ask which services this device has, off the UI thread.
+
+        scripts.warm() doesn't cover --default-type, and _ask gives it ten
+        seconds, so asking inline would freeze the window at the one moment
+        someone is watching for output to start. Asking at Start means the
+        answer is there by the time anyone reaches for Save.
+        """
+        def ask():
+            return scripts.default_type_for(host)
+
+        def got(kind):
+            if host == self._session_host:
+                self._session_type = (kind or "").strip()
+
+        task = Task(ask)
+        def done(result):
+            self._tasks.discard(task)
+            got(result)
+        def failed(_):
+            self._tasks.discard(task)
+        task.signals.done.connect(done)
+        task.signals.failed.connect(failed)
+        self._tasks.add(task)
+        QThreadPool.globalInstance().start(task)
+
+    def _span(self):
+        """How long the session covers, as a count of minutes."""
+        if not self._started:
+            return 0
+        end = self._ended or datetime.now()
+        return max(0, int((end - self._started).total_seconds() // 60))
+
+    def _update_save(self):
+        if not self._started:
+            self.save_btn.setEnabled(False)
+            self.save_btn.setText("Save session")
+            return
+        self.save_btn.setEnabled(not self.saver.running())
+        minutes = self._span()
+        self.save_btn.setText(
+            "Save session" if self.saver.running() or minutes < 1
+            else f"Save session ({minutes} min)")
+
+    def save_session(self):
+        """Fetch the window this session covered, rather than writing the pane out.
+
+        Transcribing the pane is the obvious implementation and the wrong one.
+        The Console keeps its last Console.MAX_BLOCKS lines and drops the rest,
+        and the filter box throws away every line it hides without keeping a
+        copy, so what is on screen is routinely a subset of what happened --
+        and a save that silently loses lines is worse than no save, because
+        you only find out when you go looking for the one line you needed.
+
+        A fetch re-reads the device's own journal for those timings. It brings
+        back the whole window, filter or no filter, and every service the
+        device type covers rather than conductor alone -- and it lands as an
+        ordinary run, so History, Analysis and Jira already know what to do
+        with it. The script writes its own history line, as it does for Fetch.
+
+        The times are this Mac's. journalctl reads them in the device's own
+        clock, which is the same assumption the Fetch page's date pickers
+        already make.
+        """
+        if not self._started or self.saver.running():
+            return
+        host = self._session_host
+        kind = self._session_type
+        if not kind:
+            # The lookup is memoized, so by now it is usually free. If it
+            # never answered, this is the one place it is worth the wait.
+            kind = (scripts.default_type_for(host) or "").strip()
+            self._session_type = kind
+        if not kind:
+            QMessageBox.information(
+                self, APP_TITLE,
+                f"Couldn't tell which services {host} has, so there's nothing "
+                f"to ask it for. Fetch can pull this window if you pick the "
+                f"services yourself.")
+            return
+        since = self._started.strftime(history.ABS_FMT)
+        until = (self._ended or datetime.now()).strftime(history.ABS_FMT)
+        argv, pretty = scripts.fetch_command(host, kind, since=since, until=until)
+        self.save_btn.setEnabled(False)
+        self.save_btn.setText("Saving…")
+        self.saved.setText(f"$ {pretty}")
+        self.reveal_btn.hide()
+        self._saved_path = ""
+        self.saver.start(argv, want_run_dir=True, env_extra={"GL_SOURCE": "ui"})
+
+    def _saved(self, code, run_dir):
+        self._update_save()
+        if code == -1:
+            self.saved.setText("Stopped before it saved — nothing was written.")
+            return
+        if code != 0 or not run_dir:
+            self.saved.setText("That didn't save. Fetch can pull the same "
+                               "window and show you why.")
+            return
+        # The fetch script wrote the history line itself, with the window it
+        # really used; re-reading the file is how this page learns about it.
+        self.win.reload_history()
+        run = next((r for r in self.win.runs if r.run_dir == run_dir), None)
+        self._saved_path = run.path() if run else ""
+        bits = [f"Saved to {run_dir}"]
+        if run:
+            bits.append(f"{len(run.files())} file(s), {human_size(run.size())}")
+        self.saved.setText(" · ".join(bits))
+        self.reveal_btn.setVisible(bool(self._saved_path))
 
     # ── following, in Terminal ────────────────────────────────────────────────
 
