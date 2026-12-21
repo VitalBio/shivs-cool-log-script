@@ -111,6 +111,15 @@ class WhetherYouCanSaveAtAll(Harness):
         self.follow(minutes_ago=42.0)
         self.assertIn("42 min", self.page.save_btn.text())
 
+    def test_a_long_session_is_described_in_hours(self):
+        """"1437 min" is true and useless, and overnight is exactly when you
+        want to read the length before fetching it."""
+        self.follow(minutes_ago=1437.0)
+        self.assertIn("23h 57m", self.page.save_btn.text())
+        self.follow(minutes_ago=180.0)
+        self.assertIn("3h", self.page.save_btn.text())
+        self.assertNotIn("min", self.page.save_btn.text())
+
     def test_still_savable_after_you_stop(self):
         """The session is over, not gone. Stopping is usually when you decide
         the thing you just watched was worth keeping."""

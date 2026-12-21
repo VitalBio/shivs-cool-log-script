@@ -258,10 +258,25 @@ class LivePage(QWidget):
             self.save_btn.setText("Save session")
             return
         self.save_btn.setEnabled(not self.saver.running())
+        span = self._span_text()
+        self.save_btn.setText(f"Save session ({span})" if span else "Save session")
+
+    def _span_text(self):
+        """How long the window is, in the units a person would say it in.
+
+        "1437 min" is a true and useless way to describe a session someone
+        left running overnight -- and overnight is exactly when the length is
+        worth reading before you press a button that fetches it.
+        """
+        if self.saver.running():
+            return ""
         minutes = self._span()
-        self.save_btn.setText(
-            "Save session" if self.saver.running() or minutes < 1
-            else f"Save session ({minutes} min)")
+        if minutes < 1:
+            return ""
+        if minutes < 90:
+            return f"{minutes} min"
+        hours, rest = divmod(minutes, 60)
+        return f"{hours}h" if not rest else f"{hours}h {rest}m"
 
     def save_session(self):
         """Fetch the window this session covered, rather than writing the pane out.
