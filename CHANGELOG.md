@@ -5,6 +5,34 @@
      committed BEFORE the tag is pushed. Editing the release afterwards comes
      too late -- Slack has already posted whatever was there. -->
 
+## v3.8.0
+
+**Fetches were going to a machine that wasn't there.**
+
+Some devices answer to two names: the short one you type, and a longer lab
+name with the mainboard number on the end. The app picked between them by
+asking whether the long name resolved — and `proto-0028-3725-007` resolved
+perfectly, to a 10.x address the instrument had given up days ago. So every
+service in the run failed, five red circles at a time, against a box nobody
+was home at, while the device sat answering happily on `proto-0028`.
+
+- **It now asks port 22 instead of the resolver.** Resolving proves a record
+  exists, not that anyone is there. A device that's up answers in about 50ms,
+  so the check costs nothing except in the case that used to fail outright.
+- **Work from home is back**, in Settings → *Where the devices are*, and as
+  `gl home on` / `off` in a terminal. It skips the check and uses the name you
+  type — the one that works away from the lab, and the quicker one. The
+  sidebar says "home names" while it's on, because changing which machine an
+  ssh lands on isn't something to leave invisible.
+- **The setting is a file**, `~/.gl_home`, not a line in the script, so
+  updating the app doesn't quietly switch it back off. `GL_HOME=1` or `0`
+  overrides it for a single command.
+
+Nothing changed about what gets recorded: the short name is still what you
+type, what the picker offers and what History stores, so a run still
+re-downloads correctly from anywhere. The Fetch page still names the machine
+it will actually land on.
+
 ## v3.7.0
 
 **Keep what you just watched go past.**

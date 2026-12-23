@@ -57,6 +57,7 @@ class SettingsPage(QWidget):
         root.setContentsMargins(0, 0, 8, 22)
         root.setSpacing(16)
         root.addWidget(self._scripts_card())
+        root.addWidget(self._network_card())
         root.addWidget(self._analysis_card())
         root.addWidget(self._files_card())
         root.addWidget(self._archive_card())
@@ -279,6 +280,31 @@ class SettingsPage(QWidget):
         self._await_terminal = True
         self.win.set_busy(False, "Finish in Terminal, then come back here.")
 
+    def _network_card(self):
+        card = Card("Where the devices are",
+                    "Some devices answer to a longer name on the lab network — the "
+                    "short name plus a mainboard number. Normally the app checks "
+                    "which of the two is actually there and uses that. Turn this on "
+                    "to skip the check and always use the name you type, which is "
+                    "the one that works away from the lab.")
+        self.home = QCheckBox("Work from home")
+        self.home.setToolTip("Reach every device by the name you type, with no "
+                             "lab-network substitution and no check. The same as "
+                             "`gl home on` in a terminal.")
+        self.home.toggled.connect(self._set_home)
+        card.body.addWidget(self.home)
+        self.home_note = small("", MUTED, 12)
+        self.home_note.setWordWrap(True)
+        card.body.addWidget(self.home_note)
+        return card
+
+    def _set_home(self, on):
+        scripts.set_home_mode(on)
+        self.refresh()          # every page's idea of the ssh target just changed
+        self.win.set_busy(False, "Devices will be reached by the name you type."
+                                 if on else
+                                 "Devices will be reached by whichever name answers.")
+
     def _files_card(self):
         card = Card("Files on this Mac", "Everything the app remembers is in your home folder.")
         self.files_grid = QGridLayout()
@@ -416,6 +442,26 @@ class SettingsPage(QWidget):
         self.auto_compact.blockSignals(True)
         self.auto_compact.setChecked(bool(self.win.cfg.get("auto_compact", True)))
         self.auto_compact.blockSignals(False)
+
+        on = scripts.home_mode()
+        self.home.blockSignals(True)
+        self.home.setChecked(on)
+        self.home.blockSignals(False)
+        # Only the devices with a second name are worth naming here, and asking
+        # which is cheap -- it is the answering check that costs, and that one
+        # is cached per device.
+        aliased = [h for h in scripts.hosts() if scripts.ssh_name_for(h)]
+        if not aliased:
+            self.home_note.setText("No device has a longer lab name yet. They are "
+                                   "listed in ssh_name_for() in the fetch script.")
+        elif on:
+            self.home_note.setText(
+                "In use: " + ", ".join(aliased) + " are reached by the name you "
+                "type, without checking for the longer one.")
+        else:
+            seen = ",  ".join(f"{h} → {scripts.ssh_target(h).split('@')[-1]}"
+                              for h in aliased)
+            self.home_note.setText("Reached as:  " + seen)
 
         info = archive.summary(self.win.archive_cap_bytes())
         b = archive.disk_breakdown()

@@ -642,10 +642,9 @@ HOSTS=(
 ```
 
 **`~/shivs_cool_log_script.sh`** — devices that answer to a longer name than
-the one you type. A QA instrument is reached by its short name plus its
-mainboard number, and that name works from the office and over the VPN alike,
-so it is simply the name used. Add one in `ssh_name_for()` and commit it, like
-the service lists:
+the one you type. A QA instrument can also be reached by its short name plus
+its mainboard number, which is its name on the lab network. Add one in
+`ssh_name_for()` and commit it, like the service lists:
 
 ```bash
 ssh_name_for() {
@@ -657,11 +656,27 @@ ssh_name_for() {
 }
 ```
 
-The full name is used **only when it resolves from where you are**. The two
-names are not interchangeable: in the office `cherry-3725-015` doesn't resolve
-while `cherry` does, and over the VPN it's the other way round. The script asks
-the resolver and picks, so there is nothing to switch when you move between the
-two.
+The long name is used **only when something actually answers on it**. The two
+names are not interchangeable and not equally reliable: the short one follows a
+device around, while the long one is a lab-network name whose DNS record can go
+on resolving long after the device has moved to a different address. So the
+script doesn't ask the resolver, it asks port 22 — resolving proves a record
+exists, not that anyone is home. A device that's there answers in about 50ms,
+so the check only costs anything in the case where using that name would have
+failed anyway.
+
+**Work from home** turns the check off and uses the name you type, every time:
+
+```bash
+gl home on        # the name you type is the name used
+gl home off       # back to checking
+gl home           # say which it is, and what is answering
+GL_HOME=1 gl …    # for one command, without toggling
+```
+
+It's in Settings → *Where the devices are* as well, and the sidebar says
+"home names" while it's on. The setting is a file (`~/.gl_home`), not a line in
+the script, so upgrading doesn't quietly switch it off.
 
 The short name stays what you type, what the picker offers and what History
 records; only the ssh gets the long one. So a run is recorded under a name that

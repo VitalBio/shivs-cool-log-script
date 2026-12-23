@@ -214,10 +214,13 @@ class MainWindow(QMainWindow):
         (pool or self.pool).start(task)
 
     def set_busy(self, busy, note=""):
+        # Work-from-home changes which machine an ssh lands on, so it is worth
+        # seeing without opening Settings to look for it.
+        mode = "home names" if scripts.home_mode() else ""
         if busy:
-            self.sidebar.set_state("Working…", note, "#FFFFFF")
+            self.sidebar.set_state("Working…", note or mode, "#FFFFFF")
         else:
-            self.sidebar.set_state("Ready", "", "#FFFFFF")
+            self.sidebar.set_state("Ready", mode, "#FFFFFF")
             if note:
                 self.toast.show_message(note)
 

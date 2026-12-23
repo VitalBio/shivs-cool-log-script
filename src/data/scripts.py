@@ -129,6 +129,22 @@ def ssh_name_for(host):
     return _memo(("ssh-name", host),
                  lambda: _ask(fetch_script(), "--ssh-name", host))
 
+def home_mode():
+    """Is work-from-home on? Read from the script, which owns the flag file.
+
+    Short ttl because `gl home on` in a terminal is just as valid a way to
+    change it as the checkbox, and the window shouldn't go on claiming
+    otherwise.
+    """
+    return _memo("home", lambda: _ask(fetch_script(), "--home") == "on", ttl=5)
+
+
+def set_home_mode(on):
+    """Turn it on or off through the script, so `gl` in a terminal agrees."""
+    _ask(fetch_script(), "home", "on" if on else "off")
+    invalidate()
+
+
 def hosts():
     """Every device worth offering, most recently pulled first.
 
