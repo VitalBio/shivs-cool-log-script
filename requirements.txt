@@ -1,1 +1,17 @@
-PyQt5>=5.15
+# Pinned, not >=5.15. PyQt5 5.15.12 reports its plugin directory relative to
+# the running executable instead of to its own package, so QLibraryInfo hands
+# back "<exe dir>/plugins", which does not exist. PyInstaller's PyQt5 hook asks
+# exactly that question and dies on the answer:
+#
+#   Exception: Qt plugin directory '.../Python.app/Contents/plugins'
+#   does not exist!
+#
+# It broke the v3.8.0 release build and nothing else: 5.15.11 answers with
+# site-packages/PyQt5/Qt5/plugins, which is there. Both pull the same
+# PyQt5-Qt5 5.15.19, so it is PyQt5 itself.
+#
+# A floating requirement is why this only showed up in CI. pip leaves an
+# already-satisfied ">=" alone, so a Mac that built the day before kept
+# 5.15.11 and looked fine; the runner starts clean and takes the newest.
+# Try unpinning again when 5.15.13 appears.
+PyQt5==5.15.11
